@@ -3,11 +3,13 @@ extends Node2D
 ## - Coches proporcionales que escalan con el numero de casas (tope MAX_CARS).
 ## - Autobuses urbanos que escalan con las paradas de bus activas (tope MAX_BUSES).
 ## - Tranvia central que va y viene por las calles de Nivel 5 (tope MAX_TRAMS).
+## - Trenes de pasajeros que circulan por la red ferroviaria (tope MAX_TRAINS).
 ## - Curvas de Bezier en intersecciones para no atravesar esquinas y reduccion de velocidad en atascos.
 
 const MAX_CARS := 36
 const MAX_BUSES := 12
 const MAX_TRAMS := 6
+const MAX_TRAINS := 6
 const FPS_STEP := 1.0 / 15.0
 
 const DIRS4 := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
@@ -21,7 +23,7 @@ const LANES_BY_LV := {
 }
 
 var map
-var _cars: Array = []          # {"kind": 0=car|1=bus|2=tram, "prev": Vector2i, "cur": Vector2i, "nxt": Vector2i, "t": float, "spd": float, "col": int, "lane": int, "leave": bool}
+var _cars: Array = []          # {"kind": 0=car|1=bus|2=tram|3=train, "prev": Vector2i, "cur": Vector2i, "nxt": Vector2i, "t": float, "spd": float, "col": int, "lane": int, "leave": bool}
 var _acc: float = 0.0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -29,6 +31,9 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _bus_targets: Array = []   # Vector2i (calles de acceso de paradas de bus activas)
 var _tram_tiles: Dictionary = {}  # Vector2i -> true (calles nivel 5)
 var _tram_list: Array = []        # Array[Vector2i]
+var _rail_tiles: Dictionary = {}  # Vector2i -> true (vias de tren)
+var _rail_list: Array = []        # Array[Vector2i]
+var _has_train_station: bool = false
 
 
 func setup(p_map) -> void:
@@ -43,6 +48,9 @@ func _rebuild_caches() -> void:
 	_bus_targets.clear()
 	_tram_tiles.clear()
 	_tram_list.clear()
+	_rail_tiles.clear()
+	_rail_list.clear()
+	_has_train_station = false
 	if GameState.has_transit_hub("bus", true):
 		for uid in GameState.buildings:
 			var b: Dictionary = GameState.buildings[uid]
@@ -52,22 +60,33 @@ func _rebuild_caches() -> void:
 		if int(GameState.roads[c]) == 5:
 			_tram_tiles[c] = true
 			_tram_list.append(c)
+	for c in GameState.rails.keys():
+		_rail_tiles[c] = true
+		_rail_list.append(c)
+	for uid in GameState.buildings:
+		var b2: Dictionary = GameState.buildings[uid]
+		var bt: String = String(b2["type"])
+		if (bt == "estacion_central_tren" or bt.begins_with("estacion_tren")) and GameState.is_active(b2):
+			_has_train_station = true
+			break
 
 
 func _lanes_for(lv: int) -> Array:
 	return LANES_BY_LV.get(clampi(lv, 1, 5), LANES_BY_LV[1])
 
 
-func _count_by_kind() -> Vector3i:
+func _count_by_kind() -> Vector4i:
 	var c := 0
 	var b := 0
 	var tr := 0
+	var tn := 0
 	for v in _cars:
 		match int(v["kind"]):
 			0: c += 1
 			1: b += 1
 			2: tr += 1
-	return Vector3i(c, b, tr)
+			3: tn += 1
+	return Vector4i(c, b, tr, tn)
 
 
 func _target_cars() -> int:
@@ -92,6 +111,15 @@ func _target_trams() -> int:
 	return mini(MAX_TRAMS, maxi(1, floori(float(_tram_list.size()) / 5.0)))
 
 
+func _target_trains() -> int:
+	if not GameState.anim_on or _rail_list.size() < 6:
+		return 0
+	var count: int = maxi(1, floori(float(_rail_list.size()) / 28.0))
+	if _has_train_station:
+		count += 1
+	return mini(MAX_TRAINS, count)
+
+
 func _process(delta: float) -> void:
 	if not GameState.anim_on:
 		if not _cars.is_empty():
@@ -101,7 +129,8 @@ func _process(delta: float) -> void:
 	var tc: int = _target_cars()
 	var tb: int = _target_buses()
 	var tt: int = _target_trams()
-	var cur_cnt: Vector3i = _count_by_kind()
+	var ttn: int = _target_trains()
+	var cur_cnt: Vector4i = _count_by_kind()
 	while cur_cnt.x < tc:
 		_spawn_car()
 		cur_cnt.x += 1
@@ -111,10 +140,13 @@ func _process(delta: float) -> void:
 	while cur_cnt.z < tt:
 		_spawn_tram()
 		cur_cnt.z += 1
-	if cur_cnt.x > tc or cur_cnt.y > tb or cur_cnt.z > tt:
-		_trim_excess(tc, tb, tt)
+	while cur_cnt.w < ttn:
+		_spawn_train()
+		cur_cnt.w += 1
+	if cur_cnt.x > tc or cur_cnt.y > tb or cur_cnt.z > tt or cur_cnt.w > ttn:
+		_trim_excess(tc, tb, tt, ttn)
 
-	# Calculo rapido de congestion por casilla solo entre vehiculos activos (max <= 54)
+	# Calculo rapido de congestion por casilla solo entre vehiculos activos (max <= 60)
 	for i in range(_cars.size()):
 		_advance(_cars[i], delta, i)
 	_acc += delta
@@ -123,10 +155,11 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
-func _trim_excess(tc: int, tb: int, tt: int) -> void:
+func _trim_excess(tc: int, tb: int, tt: int, ttn: int) -> void:
 	var c := 0
 	var b := 0
 	var tr := 0
+	var tn := 0
 	var kept: Array = []
 	for v in _cars:
 		match int(v["kind"]):
@@ -142,6 +175,10 @@ func _trim_excess(tc: int, tb: int, tt: int) -> void:
 				if tr < tt:
 					kept.append(v)
 					tr += 1
+			3:
+				if tn < ttn:
+					kept.append(v)
+					tn += 1
 	_cars = kept
 
 
@@ -175,12 +212,25 @@ func _spawn_tram() -> void:
 	if _tram_list.is_empty():
 		return
 	var cur: Vector2i = _tram_list[_rng.randi() % _tram_list.size()]
-	var adj: Array = _valid_tram_neighbors(cur, Vector2i(-999, -999))
+	var adj: Array = _valid_track_neighbors(cur, Vector2i(-999, -999), _tram_tiles)
 	var prev: Vector2i = adj[0] if not adj.is_empty() else Vector2i(cur.x - 1, cur.y)
-	var nxt: Vector2i = _next_tram_cell(cur, prev)
+	var nxt: Vector2i = _next_track_cell(cur, prev, _tram_tiles)
 	_cars.append({
 		"kind": 2, "prev": prev, "cur": cur, "nxt": nxt,
 		"t": _rng.randf(), "spd": 1.35, "col": 0, "lane": 0, "leave": false,
+	})
+
+
+func _spawn_train() -> void:
+	if _rail_list.is_empty():
+		return
+	var cur: Vector2i = _rail_list[_rng.randi() % _rail_list.size()]
+	var adj: Array = _valid_track_neighbors(cur, Vector2i(-999, -999), _rail_tiles)
+	var prev: Vector2i = adj[0] if not adj.is_empty() else Vector2i(cur.x, cur.y + 1)
+	var nxt: Vector2i = _next_track_cell(cur, prev, _rail_tiles)
+	_cars.append({
+		"kind": 3, "prev": prev, "cur": cur, "nxt": nxt,
+		"t": _rng.randf(), "spd": 1.65, "col": 0, "lane": 0, "leave": false,
 	})
 
 
@@ -197,28 +247,28 @@ func _valid_road_neighbors(cur: Vector2i, exclude: Vector2i, stay_in_city: bool)
 	return out
 
 
-func _valid_tram_neighbors(cur: Vector2i, exclude: Vector2i) -> Array:
+func _valid_track_neighbors(cur: Vector2i, exclude: Vector2i, tiles: Dictionary) -> Array:
 	var out: Array = []
 	for d in DIRS4:
 		var n: Vector2i = cur + d
-		if n != exclude and _tram_tiles.has(n):
+		if n != exclude and tiles.has(n):
 			out.append(n)
 	return out
 
 
-func _next_tram_cell(cur: Vector2i, prev: Vector2i) -> Vector2i:
-	var opts: Array = _valid_tram_neighbors(cur, prev)
+func _next_track_cell(cur: Vector2i, prev: Vector2i, tiles: Dictionary) -> Vector2i:
+	var opts: Array = _valid_track_neighbors(cur, prev, tiles)
 	if opts.is_empty():
-		# Extremo de linea: el tranvia invierte marcha en la misma via
-		if _tram_tiles.has(prev):
+		# Extremo de linea: invierte marcha en la misma via
+		if tiles.has(prev):
 			return prev
-		var any_adj: Array = _valid_tram_neighbors(cur, Vector2i(-999, -999))
+		var any_adj: Array = _valid_track_neighbors(cur, Vector2i(-999, -999), tiles)
 		return any_adj[0] if not any_adj.is_empty() else cur
 	return opts[_rng.randi() % opts.size()]
 
 
 func _next_cell_road(cur: Vector2i, prev: Vector2i, is_bus: bool, allow_leave: bool) -> Vector2i:
-	if cur.y >= GameData.MAP_H:
+	if GameData.is_highway(cur) and not GameState.conn.has(cur):
 		return cur
 	var opts: Array = _valid_road_neighbors(cur, prev, not allow_leave)
 	if opts.is_empty():
@@ -246,7 +296,7 @@ func _advance(v: Dictionary, delta: float, idx: int) -> void:
 	var cur: Vector2i = v["cur"]
 	var nxt: Vector2i = v["nxt"]
 	var spd_mult: float = 1.0
-	if kind != 2 and cur.y < GameData.MAP_H:
+	if kind != 2 and kind != 3 and GameState.roads.has(cur):
 		var ratio: float = GameState.traffic_ratio(cur)
 		spd_mult = clampf(1.18 - ratio * 0.55, 0.32, 1.0)
 	# Espaciado organico para no pisarse en el mismo carril y casilla
@@ -267,17 +317,19 @@ func _advance(v: Dictionary, delta: float, idx: int) -> void:
 		var new_cur: Vector2i = v["nxt"]
 		v["prev"] = new_prev
 		v["cur"] = new_cur
-		if kind == 2:
-			if not _tram_tiles.has(new_cur):
-				var alt: Vector2i = _tram_list[0] if not _tram_list.is_empty() else new_cur
+		if kind == 2 or kind == 3:
+			var tiles: Dictionary = _tram_tiles if kind == 2 else _rail_tiles
+			var list: Array = _tram_list if kind == 2 else _rail_list
+			if not tiles.has(new_cur):
+				var alt: Vector2i = list[0] if not list.is_empty() else new_cur
 				v["prev"] = alt
 				v["cur"] = alt
-				v["nxt"] = _next_tram_cell(alt, alt)
+				v["nxt"] = _next_track_cell(alt, alt, tiles)
 			else:
-				v["nxt"] = _next_tram_cell(new_cur, new_prev)
+				v["nxt"] = _next_track_cell(new_cur, new_prev, tiles)
 			continue
 
-		if new_cur.y >= GameData.MAP_H:
+		if new_cur.y >= GameData.MAP_H or (GameData.is_highway(new_cur) and not GameState.conn.has(new_cur)) or (bool(v["leave"]) and GameData.is_highway(new_cur)):
 			if bool(v["leave"]):
 				if new_cur.y >= GameData.MAP_H + GameData.HIGHWAY_LEN - 1:
 					_respawn_car(v)
@@ -292,7 +344,7 @@ func _advance(v: Dictionary, delta: float, idx: int) -> void:
 				else:
 					_respawn_car(v)
 				continue
-			if kind == 0 and new_cur == GameData.ENTRY and new_prev.y < GameData.MAP_H and _rng.randf() < 0.40:
+			if kind == 0 and new_cur == GameData.ENTRY and new_prev.y <= GameData.ENTRY.y and _rng.randf() < 0.40:
 				v["leave"] = true
 				v["nxt"] = Vector2i(new_cur.x, new_cur.y + 1)
 			else:
@@ -335,7 +387,7 @@ func _bezier_pose(v: Dictionary) -> Dictionary:
 	var n_in: Vector2 = Vector2(-d_in.y, d_in.x)
 	var n_out: Vector2 = Vector2(-d_out.y, d_out.x)
 	var off: float = 0.0
-	if int(v["kind"]) != 2:
+	if int(v["kind"]) != 2 and int(v["kind"]) != 3:
 		var lv: int = GameState.road_level_at(cur)
 		var lanes: Array = _lanes_for(lv)
 		var lidx: int = mini(int(v["lane"]), lanes.size() - 1)
@@ -367,21 +419,47 @@ func _bezier_pose(v: Dictionary) -> Dictionary:
 	return {"p": pos, "dir": Art.dir_tag(dir_i)}
 
 
+func _train_car_pose(v: Dictionary) -> Dictionary:
+	var t_car: float = float(v["t"]) - 0.46
+	if t_car >= 0.0:
+		var v_car: Dictionary = v.duplicate()
+		v_car["t"] = t_car
+		return _bezier_pose(v_car)
+	var prev: Vector2i = v["prev"]
+	var cur: Vector2i = v["cur"]
+	var d_in: Vector2 = Vector2(cur - prev)
+	if d_in.length_squared() < 0.1:
+		d_in = Vector2(0, -1)
+	var ctr: Vector2 = Vector2(cur) + Vector2(0.5, 0.5)
+	var pos: Vector2 = ctr - d_in * (0.5 - t_car)
+	var dir_i: Vector2i = Vector2i(1 if d_in.x > 0.0 else (-1 if d_in.x < 0.0 else 0), 1 if d_in.y > 0.0 else (-1 if d_in.y < 0.0 else 0))
+	return {"p": pos, "dir": Art.dir_tag(dir_i)}
+
+
 func _draw() -> void:
 	if map == null or _cars.is_empty():
 		return
 	var view: Rect2 = map.view_rect()
 	var items: Array = []
 	for v in _cars:
+		var kind_v: int = int(v["kind"])
 		var pose: Dictionary = _bezier_pose(v)
 		var p: Vector2 = pose["p"]
 		var w: Vector2 = GameData.iso(p.x, p.y)
-		if not view.has_point(w):
-			continue
-		items.append({
-			"p": p, "dir": String(pose["dir"]),
-			"kind": int(v["kind"]), "col": int(v["col"]),
-		})
+		if view.has_point(w):
+			items.append({
+				"p": p, "dir": String(pose["dir"]),
+				"kind": kind_v, "col": int(v["col"]), "tag": "loco",
+			})
+		if kind_v == 3:
+			var c_pose: Dictionary = _train_car_pose(v)
+			var cp: Vector2 = c_pose["p"]
+			var cdir: String = String(c_pose["dir"])
+			if view.has_point(GameData.iso(cp.x, cp.y)) and Art.building_tex(Art.train_key("car", cdir)) != null:
+				items.append({
+					"p": cp, "dir": cdir,
+					"kind": 3, "col": int(v["col"]), "tag": "car",
+				})
 	items.sort_custom(_depth_less)
 	_painter_fix(items)
 	for it in items:
@@ -389,18 +467,21 @@ func _draw() -> void:
 		var k_id: int = int(it["kind"])
 		var d_s: String = String(it["dir"])
 		var key: String
-		if k_id == 2:
+		if k_id == 3:
+			key = Art.train_key(String(it.get("tag", "loco")), d_s)
+		elif k_id == 2:
 			key = Art.tram_key(d_s)
 		elif k_id == 1:
 			key = Art.bus_key(int(it["col"]), d_s)
 		else:
 			key = Art.car_key(int(it["col"]), d_s)
-		Art.draw_building(self, key, GameData.iso(p2.x - 0.5, p2.y - 0.5))
+		if Art.building_tex(key) != null:
+			Art.draw_building(self, key, GameData.iso(p2.x - 0.5, p2.y - 0.5))
 
 
 func _half_ext(kind: int, dir_s: String) -> Vector2:
-	var hl: float = 0.210 if kind == 2 else (0.170 if kind == 1 else 0.092)
-	var hw: float = 0.041 if kind == 2 else (0.042 if kind == 1 else 0.039)
+	var hl: float = 0.220 if kind == 3 else (0.210 if kind == 2 else (0.170 if kind == 1 else 0.092))
+	var hw: float = 0.045 if kind == 3 else (0.041 if kind == 2 else (0.042 if kind == 1 else 0.039))
 	return Vector2(hl, hw) if (dir_s == "px" or dir_s == "nx") else Vector2(hw, hl)
 
 

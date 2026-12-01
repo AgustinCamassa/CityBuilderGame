@@ -19,7 +19,9 @@ import numpy as np
 
 import engine
 import buildings_a, buildings_b, buildings_c, offices, prod_tiers, new_buildings, special_variants
+import biome_houses_parks, biome_prod_art, transit_landmarks
 import world
+import biomes
 import ui
 
 ASSETS = os.path.join(ROOT, "assets")
@@ -97,7 +99,12 @@ def main():
     builders.update(buildings_a.all_house_variants())
     builders.update(offices.all_office_variants())
     builders.update(special_variants.all_special_variants())
-    for fn in buildings_b.SHOPS + buildings_b.SERVICES + buildings_c.INDUSTRY + buildings_c.UTILITIES + buildings_c.PARKS + buildings_c.OBRAS + new_buildings.NEW_BUILDINGS + world.CARS + world.BUSES + world.TRAMS:
+    builders.update(biome_houses_parks.all_biome_houses_and_parks())
+    builders.update(biome_prod_art.all_biome_prod_buildings())
+    for fn in (buildings_b.SHOPS + buildings_b.SERVICES + buildings_c.INDUSTRY
+               + buildings_c.UTILITIES + buildings_c.PARKS + buildings_c.OBRAS
+               + new_buildings.NEW_BUILDINGS + transit_landmarks.TRANSIT_LANDMARKS
+               + world.CARS + world.BUSES + world.TRAMS + world.TRAINS):
         builders[fn.__name__] = fn
     builders.update(prod_tiers.all_prod_sprites())
     for name, fn in builders.items():
@@ -118,13 +125,19 @@ def main():
     save(world.grass_texture(1024).convert("RGB"), "world/grass.png")
     save(world.water_texture(512).convert("RGB"), "world/water.png")
     save(world.cliff_texture().convert("RGB"), "world/cliff.png")
+    world_rgb, water_mask = biomes.generate_world_biome_maps(3072)
+    save(world_rgb, "world/world_base.png")
+    save(water_mask, "world/water_mask.png")
+    save(biomes.generate_biome_detail(512), "world/biome_detail.png")
     save(world.road_atlas(1), "world/roads.png", True)
     save(world.road_atlas(2), "world/roads_2.png", True)
     save(world.road_atlas(3), "world/roads_3.png", True)
     save(world.road_atlas(4), "world/roads_4.png", True)
     save(world.road_atlas(5), "world/roads_5.png", True)
     save(world.highway_tile(), "world/highway.png", True)
-    print("  terreno, agua, acantilado y carreteras")
+    save(world.rail_atlas(), "world/rails.png", True)
+    save(world.rail_crossing_atlas(), "world/rail_crossing.png", True)
+    print("  terreno, agua, acantilado, carreteras y vias")
 
     save(ui.skin_button(), "ui/btn.png")
     save(ui.skin_panel(), "ui/panel.png")

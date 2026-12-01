@@ -9,8 +9,10 @@ Oficinas (Lv.1: 3x3=9, Lv.2: 4x4=16 -> 25 cada tipo):
   - oficina_futurista: torres redondas esbeltas y futuristas (Lv.1 = 9 plantas, Lv.2 = 15 plantas)
   - oficina_admin: estetica institucional administrativa (Lv.1 = 2 plantas, Lv.2 = 4 plantas)
 """
+import math
+import numpy as np
 from PIL import Image, ImageDraw
-from engine import Sprite, K, EDGE, LIGHT_PX, LIGHT_PY, shade_color
+from engine import Sprite, K, EDGE, LIGHT_PX, LIGHT_PY, shade_color, to_img
 from textures import (
     brick, stucco, concrete, solid, flat_roof, paving, grass_top, clay_tile,
     shingle, facade, draw_window, draw_door,
@@ -24,7 +26,7 @@ from offices import _plaza_lot
 # Utiles comunes
 # ------------------------------------------------------------------------------
 def _neon_face(base_fn, neon_col, neon_zs, win_zs, xs_fracs, width_px, glass_col,
-               frame_col=(36, 40, 50), door_x=None, glow_strips=True):
+               frame_col=(224, 228, 234), door_x=None, glow_strips=True):
     """Fachada moderna atrevida con tiras de neon horizontal/vertical y ventanas panoramicas."""
     items = []
     # Base tiras de neon horizontales
@@ -183,13 +185,13 @@ def _neon_bar(sp, x0, y0, x1, y1, z0, z1, col):
 
 
 # ==============================================================================
-# 1. VIVIENDA DE TURISMO (NEON): Lv1 (2x2), Lv2 (3x3), Lv3 (4x4)
+# 1. VIVIENDA DE TURISMO (MIAMI BEACH ART DECO): Lv1 (2x2), Lv2 (3x3), Lv3 (4x4)
 # ==============================================================================
 TUR_PAL = [
-    {"wall": (46, 54, 72), "neon": (40, 232, 255), "roof": (36, 42, 58), "glass": ((140, 236, 255), (42, 130, 186))},
-    {"wall": (58, 42, 68), "neon": (255, 76, 186), "roof": (44, 34, 54), "glass": ((255, 178, 228), (156, 56, 138))},
-    {"wall": (40, 60, 62), "neon": (66, 255, 172), "roof": (32, 48, 50), "glass": ((166, 255, 220), (42, 154, 120))},
-    {"wall": (52, 48, 66), "neon": (255, 184, 54), "roof": (40, 38, 52), "glass": ((255, 224, 146), (176, 102, 42))},
+    {"wall": (246, 242, 232), "neon": (40, 232, 255),  "roof": (232, 226, 214), "frame": (224, 228, 234), "glass": ((140, 236, 255), (42, 130, 186))},
+    {"wall": (242, 232, 214), "neon": (255, 76, 186),  "roof": (228, 216, 198), "frame": (232, 222, 204), "glass": ((255, 178, 228), (156, 56, 138))},
+    {"wall": (244, 240, 228), "neon": (66, 255, 172),  "roof": (226, 224, 212), "frame": (220, 226, 226), "glass": ((166, 255, 220), (42, 154, 120))},
+    {"wall": (236, 222, 198), "neon": (255, 184, 54),  "roof": (222, 208, 184), "frame": (218, 202, 172), "glass": ((255, 224, 146), (176, 102, 42))},
 ]
 
 
@@ -198,15 +200,16 @@ def _tur_box(sp, box, floors, p, seed, door_x=0.50, z0=0.0):
     fh = z0 + floors * FLOOR_H + 3.0
     fw_l, fw_r = (x1 - x0) * EDGE, (y1 - y0) * EDGE
     xs = [0.24, 0.50, 0.76]
-    nzs = [z0 + fl * FLOOR_H + 15.5 for fl in range(floors)]
+    nzs = [fl * FLOOR_H + 15.5 for fl in range(floors)]
     wzs = [fl * FLOOR_H + 9.0 for fl in range(floors)]
-    lf = _neon_face(concrete(p["wall"], seed, 12), p["neon"], nzs, wzs, xs, fw_l, p["glass"], door_x=door_x if z0 == 0 else None)
-    rf = _neon_face(concrete(shade_color(p["wall"], 0.92), seed + 1, 12), p["neon"], nzs, wzs, [0.28, 0.72], fw_r, p["glass"])
+    fcol = p.get("frame", (224, 228, 234))
+    lf = _neon_face(concrete(p["wall"], seed, 12), p["neon"], nzs, wzs, xs, fw_l, p["glass"], frame_col=fcol, door_x=door_x if z0 == 0 else None)
+    rf = _neon_face(concrete(shade_color(p["wall"], 0.94), seed + 1, 12), p["neon"], nzs, wzs, [0.28, 0.72], fw_r, p["glass"], frame_col=fcol)
     sp.box(x0, y0, x1, y1, z0, fh, top=flat_roof(p["roof"], seed), left=lf, right=rf)
-    # Corona neon en bordes de terraza + losa oscura interior
+    # Corona neon en bordes de terraza + losa luminosa interior
     _neon_bar(sp, x0 - 0.01, y0 - 0.01, x1 + 0.01, y1 + 0.01, fh, fh + 2.2, p["neon"])
     sp.box(x0 + 0.05, y0 + 0.05, x1 - 0.05, y1 - 0.05, fh, fh + 2.4,
-           top=flat_roof(p["roof"], seed + 9), left=p["roof"], right=shade_color(p["roof"], 0.85), ao=False, shadow=False)
+           top=flat_roof(p["roof"], seed + 9), left=p["roof"], right=shade_color(p["roof"], 0.88), ao=False, shadow=False)
     return fh + 2.4
 
 
@@ -215,9 +218,10 @@ def make_casa_turismo(lv, d_idx, c_idx):
     h_cap = [66, 92, 126][lv - 1]
     sp = Sprite(1, 1, h_cap)
     seed = 7100 + lv * 97 + d_idx * 19 + c_idx * 7
-    _urban_lot(sp, (62, 68, 82), seed)
-    # Piscina / terraza azul luminosa delantera
-    sp.path(0.10, 0.76, 0.90, 0.96, paving((78, 86, 102), seed, 5.0))
+    _urban_lot(sp, (222, 214, 198), seed)
+    # Terraza de piedra caliza clara + piscina turquesa luminosa delantera
+    sp.path(0.10, 0.76, 0.90, 0.96, paving((236, 228, 212), seed, 5.0))
+    sp.path(0.60, 0.83, 0.86, 0.94, solid((54, 214, 232), 0.04, seed + 5), border=((244, 240, 230), 1.2))
     if lv == 1:
         if d_idx == 0:
             fh = _tur_box(sp, (0.16, 0.16, 0.84, 0.76), 1, p, seed, door_x=0.50)
@@ -476,14 +480,136 @@ FUT_PAL = [
 ]
 
 
+def _cyl_curtain_drum(sp, cx, cy, z, rpx, hpx, p, fl=0, shadow=False):
+    """Dibuja un tambor acristalado con parteluces oscuros y paneles curvos contrastados."""
+    c = sp.P(cx, cy, z)
+    rx, ry, H = rpx * K, rpx * K * 0.5, hpx * K
+    x0, x1 = int(c[0] - rx - 2), int(c[0] + rx + 2)
+    y0, y1 = int(c[1] - H - ry - 2), int(c[1] + ry + 2)
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    u = np.clip((xx + x0 - c[0]) / rx, -1.0, 1.0)
+    ang = np.arcsin(u)
+    lam = np.clip(np.cos(ang + 0.55), 0.0, 1.0)
+    sh = 0.54 + 0.58 * lam
+
+    y_bot = c[1] + ry * np.sqrt(np.clip(1.0 - u * u, 0.0, 1.0))
+    z_cyl = (y_bot - (yy + y0)) / K
+
+    n_panes = max(6, int(round(rpx * 0.40)))
+    pane_pos = ((ang + math.pi * 0.5) / math.pi) * n_panes
+    pane_idx = np.floor(pane_pos)
+    pane_u = pane_pos - pane_idx
+    cos_a = np.maximum(0.32, np.cos(ang))
+    mullion_w = np.clip(0.16 + 0.35 / np.maximum(6.0, rpx * cos_a), 0.18, 0.38)
+    is_mullion = (pane_u < mullion_w * 0.5) | (pane_u > 1.0 - mullion_w * 0.5)
+    is_spandrel = (z_cyl < 1.8) | (z_cyl > hpx - 1.3)
+    is_frame = is_mullion | is_spandrel
+
+    g_base = np.array(p["glass"][:3], dtype=np.float32) / 255.0
+    g_lit = np.clip(g_base * 1.38 + 0.12, 0.0, 1.0)
+    g_bot = np.clip(g_base * 0.84, 0.0, 1.0)
+    vt = np.clip((z_cyl - 1.8) / max(1.0, hpx - 3.1), 0.0, 1.0)
+    glass_rgb = g_bot[None, None, :] * (1.0 - vt[..., None]) + g_lit[None, None, :] * vt[..., None]
+    glint = ((pane_u > 0.22) & (pane_u < 0.52) & (vt > 0.35)).astype(np.float32)
+    pane_alt = (((pane_idx.astype(np.int32) + fl * 3) % 3) == 0).astype(np.float32)
+    glass_rgb = np.clip(glass_rgb * (1.0 + 0.10 * pane_alt[..., None]) + 0.16 * glint[..., None], 0.0, 1.0)
+
+    mull_rgb = np.array(shade_color(p["body"], 0.42)[:3], dtype=np.float32) / 255.0
+    under_rgb = np.array(shade_color(p["body"], 0.28)[:3], dtype=np.float32) / 255.0
+    frame_rgb = np.where((z_cyl > hpx - 1.3)[..., None], under_rgb[None, None, :], mull_rgb[None, None, :])
+    rgb = np.where(is_frame[..., None], frame_rgb, glass_rgb) * sh[..., None]
+
+    body = np.zeros((h, w, 4), dtype=np.float32)
+    body[..., :3] = np.clip(rgb, 0.0, 1.0)
+    dy = (yy + y0) - c[1]
+    in_x = np.abs(xx + x0 - c[0]) <= rx
+    bottom = (dy / ry) ** 2 + ((xx + x0 - c[0]) / rx) ** 2 <= 1.0
+    mid = (dy <= 0.0) & (dy >= -H)
+    body[..., 3] = (in_x & (mid | ((dy > 0.0) & bottom))).astype(np.float32)
+
+    tc = c + np.array([0.0, -H])
+    top = ((((yy + y0) - tc[1]) / ry) ** 2 + ((xx + x0 - tc[0]) / rx) ** 2) <= 1.0
+    tcol = np.array(p["top"][:3], dtype=np.float32) / 255.0
+    body[top, :3] = tcol[None, :]
+    body[top, 3] = 1.0
+
+    px0, py0 = max(0, x0), max(0, y0)
+    body = body[py0 - y0:, px0 - x0:][:max(0, sp.H - py0), :max(0, sp.W - px0)]
+    if body.shape[0] <= 0 or body.shape[1] <= 0:
+        return
+    region = sp.img.crop((px0, py0, px0 + body.shape[1], py0 + body.shape[0]))
+    sp.img.paste(Image.alpha_composite(region, to_img(body)), (px0, py0))
+    if shadow:
+        sp.add_shadow_ellipse(c[0], c[1], rx, ry, hpx)
+
+
+def _cyl_cornice_ring(sp, cx, cy, z, rpx, hpx, edge_col, top_col, accent_col=None):
+    """Dibuja un anillo de cornisa metalico saliente siguiendo la curvatura 3D exacta del cilindro."""
+    c = sp.P(cx, cy, z)
+    rx, ry, H = rpx * K, rpx * K * 0.5, hpx * K
+    x0, x1 = int(c[0] - rx - 2), int(c[0] + rx + 2)
+    y0, y1 = int(c[1] - H - ry - 2), int(c[1] + ry + 2)
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    u = np.clip((xx + x0 - c[0]) / rx, -1.0, 1.0)
+    lam = np.clip(np.cos(np.arcsin(u) + 0.55), 0.0, 1.0)
+    sh = 0.52 + 0.60 * lam
+
+    y_bot = c[1] + ry * np.sqrt(np.clip(1.0 - u * u, 0.0, 1.0))
+    z_cyl = (y_bot - (yy + y0)) / K
+
+    ec = np.array(edge_col[:3], dtype=np.float32) / 255.0
+    dark_ec = np.array(shade_color(edge_col, 0.62)[:3], dtype=np.float32) / 255.0
+    rgb = np.where((z_cyl < 0.85)[..., None], dark_ec[None, None, :], ec[None, None, :])
+    if accent_col is not None:
+        ac = np.array(accent_col[:3], dtype=np.float32) / 255.0
+        mid = (z_cyl >= 0.85) & (z_cyl <= hpx - 0.85)
+        rgb = np.where(mid[..., None], ac[None, None, :], rgb) * np.where(mid[..., None], 0.78 + 0.30 * lam[..., None], sh[..., None])
+    else:
+        hi_ec = np.array(shade_color(top_col, 1.06)[:3], dtype=np.float32) / 255.0
+        mid = (z_cyl >= 0.9) & (z_cyl <= hpx - 0.8)
+        rgb = np.where(mid[..., None], hi_ec[None, None, :], rgb) * sh[..., None]
+
+    body = np.zeros((h, w, 4), dtype=np.float32)
+    body[..., :3] = np.clip(rgb, 0.0, 1.0)
+    dy = (yy + y0) - c[1]
+    in_x = np.abs(xx + x0 - c[0]) <= rx
+    bottom = (dy / ry) ** 2 + ((xx + x0 - c[0]) / rx) ** 2 <= 1.0
+    mid_y = (dy <= 0.0) & (dy >= -H)
+    body[..., 3] = (in_x & (mid_y | ((dy > 0.0) & bottom))).astype(np.float32)
+
+    tc = c + np.array([0.0, -H])
+    top = ((((yy + y0) - tc[1]) / ry) ** 2 + ((xx + x0 - tc[0]) / rx) ** 2) <= 1.0
+    tcol = np.array(top_col[:3], dtype=np.float32) / 255.0
+    grad = 0.92 + 0.14 * (1.0 - np.clip(((xx + x0 - tc[0]) / rx + 1.0) * 0.5, 0.0, 1.0))
+    body[top, :3] = np.clip(tcol[None, :] * grad[top][:, None], 0.0, 1.0)
+    body[top, 3] = 1.0
+
+    px0, py0 = max(0, x0), max(0, y0)
+    body = body[py0 - y0:, px0 - x0:][:max(0, sp.H - py0), :max(0, sp.W - px0)]
+    if body.shape[0] <= 0 or body.shape[1] <= 0:
+        return
+    region = sp.img.crop((px0, py0, px0 + body.shape[1], py0 + body.shape[0]))
+    sp.img.paste(Image.alpha_composite(region, to_img(body)), (px0, py0))
+
+
 def _cyl_floor_stack(sp, cx, cy, z0, rpx, n_floors, p, taper=0.0, ring_every=1):
-    """Dibuja un fuste cilindrico esbelto con anillos futuristas por planta."""
+    """Dibuja un fuste cilindrico esbelto con ventanales curvos y cornisa metalica saliente en CADA planta."""
     z = z0
+    h_slab = 3.2
+    h_glass = FLOOR_H - h_slab
+    ring_top = shade_color(p["top"], 1.14)
+    ring_edge = shade_color(p["top"], 1.02)
     for fl in range(n_floors):
         r_now = rpx * (1.0 - taper * (fl / max(1, n_floors)))
-        band = (FLOOR_H * 0.72, FLOOR_H * 0.95, p["ring"]) if (fl % ring_every == 0) else (FLOOR_H * 0.76, FLOOR_H * 0.92, p["body"])
-        col = p["glass"] if (fl % 2 == 0) else shade_color(p["glass"], 1.12)
-        sp.cylinder(cx, cy, z, r_now, FLOOR_H, col, top_color=p["top"], band=band, shadow=(fl == 0))
+        _cyl_curtain_drum(sp, cx, cy, z, r_now, h_glass, p, fl=fl, shadow=(fl == 0 and z <= 0.01))
+        accent = p["ring"] if (fl % ring_every == 0) else None
+        _cyl_cornice_ring(sp, cx, cy, z + h_glass, r_now + 1.15, h_slab, ring_edge, ring_top, accent_col=accent)
         z += FLOOR_H
     return z
 
@@ -500,7 +626,8 @@ def make_oficina_futurista(lv, d_idx, c_idx):
         # 9 plantas (aprox 153 px + antena)
         if d_idx == 0:
             # Diseno 1: Torre cilindrica esbelta ahusada de 9 plantas + anillo de enlace + aguja
-            sp.cylinder(0.50, 0.50, 0, 26.0, 12.0, p["body"], top_color=p["top"], band=(9.0, 12.0, p["ring"]), shadow=True)
+            _cyl_curtain_drum(sp, 0.50, 0.50, 0.0, 25.0, 9.0, p, fl=0, shadow=True)
+            _cyl_cornice_ring(sp, 0.50, 0.50, 9.0, 26.2, 3.0, shade_color(p["top"], 1.02), shade_color(p["top"], 1.14), accent_col=p["ring"])
             top = _cyl_floor_stack(sp, 0.50, 0.50, 12.0, 21.0, 8, p, taper=0.22, ring_every=2)
             sp.cylinder(0.50, 0.50, top, 19.0, 6.0, p["body"], top_color=p["ring"], shadow=False)
             sp.cylinder(0.50, 0.50, top + 6.0, 1.4, 24.0, (228, 236, 244), top_color=p["ring"], shadow=False)
@@ -521,7 +648,8 @@ def make_oficina_futurista(lv, d_idx, c_idx):
         # 15 plantas (aprox 255 px + antena)
         if d_idx == 0:
             # Diseno 1: Gran aguja cilindrica ahusada de 15 plantas con anillos de telecom
-            sp.cylinder(0.50, 0.50, 0, 27.0, 16.0, p["body"], top_color=p["top"], band=(12.0, 16.0, p["ring"]), shadow=True)
+            _cyl_curtain_drum(sp, 0.50, 0.50, 0.0, 26.0, 12.8, p, fl=0, shadow=True)
+            _cyl_cornice_ring(sp, 0.50, 0.50, 12.8, 27.2, 3.2, shade_color(p["top"], 1.02), shade_color(p["top"], 1.14), accent_col=p["ring"])
             top = _cyl_floor_stack(sp, 0.50, 0.50, 16.0, 22.5, 14, p, taper=0.34, ring_every=2)
             sp.cylinder(0.50, 0.50, top, 21.0, 7.0, p["body"], band=(2.0, 5.0, p["ring"]), top_color=p["top"], shadow=False)
             sp.cylinder(0.50, 0.50, top + 7.0, 1.6, 32.0, (232, 240, 248), top_color=p["ring"], shadow=False)
@@ -541,8 +669,9 @@ def make_oficina_futurista(lv, d_idx, c_idx):
         else:
             # Diseno 4: Torre de observacion orbital (disco amplio en planta 13 de 15 plantas)
             z1 = _cyl_floor_stack(sp, 0.50, 0.50, 0.0, 19.5, 12, p, taper=0.15, ring_every=2)
-            # Disco observatorio volado
-            sp.cylinder(0.50, 0.50, z1, 28.0, 12.0, p["body"], top_color=p["top"], band=(3.0, 8.0, p["ring"]), shadow=False)
+            # Disco observatorio volado con ventanal panoramico y cornisa luminosa
+            _cyl_curtain_drum(sp, 0.50, 0.50, z1, 27.0, 8.8, p, fl=12, shadow=False)
+            _cyl_cornice_ring(sp, 0.50, 0.50, z1 + 8.8, 28.2, 3.2, shade_color(p["top"], 1.02), shade_color(p["top"], 1.14), accent_col=p["ring"])
             top = _cyl_floor_stack(sp, 0.50, 0.50, z1 + 12.0, 14.0, 3, p, taper=0.18, ring_every=1)
             sp.cylinder(0.50, 0.50, top, 1.6, 30.0, (232, 240, 248), top_color=p["ring"], shadow=False)
     lamp(sp, 0.08, 0.92, 19, glow=p["ring"])

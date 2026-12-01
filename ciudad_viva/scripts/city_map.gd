@@ -16,7 +16,7 @@ const CarsScript = preload("res://scripts/city_cars.gd")
 const RendererScript = preload("res://scripts/city_renderer.gd")
 const OverlayScript = preload("res://scripts/city_overlay.gd")
 
-const ZOOM_MIN := 0.35
+const ZOOM_MIN := 0.16
 const ZOOM_MAX := 1.5
 const TAP_SLOP := 18.0
 
@@ -25,6 +25,7 @@ var ground
 var cars
 var renderer
 var overlay
+var hud_ref = null
 
 var mode: int = GameData.Mode.NORMAL
 var ghost_type: String = ""
@@ -54,7 +55,7 @@ var _last_zoom: float = 0.0
 
 func _ready() -> void:
 	cam = Camera2D.new()
-	cam.position = GameData.iso(29.5, 53.0)
+	cam.position = GameData.iso(float(GameData.ENTRY.x) + 0.5, float(GameData.ENTRY.y) - 6.0)
 	cam.zoom = Vector2(0.7, 0.7)
 	add_child(cam)
 	cam.make_current()
@@ -120,10 +121,11 @@ func focus_cell(cell: Vector2i) -> void:
 
 
 func _clamp_camera() -> void:
-	var x_min: float = -float(GameData.MAP_H) * GameData.TILE_W * 0.5
-	var x_max: float = float(GameData.MAP_W) * GameData.TILE_W * 0.5
-	var y_max: float = float(GameData.MAP_W + GameData.MAP_H + GameData.HIGHWAY_LEN) * GameData.TILE_H * 0.5
-	cam.position = Vector2(clampf(cam.position.x, x_min, x_max), clampf(cam.position.y, 0.0, y_max))
+	var x_min: float = -float(GameData.MAP_H + 8) * GameData.TILE_W * 0.5
+	var x_max: float = float(GameData.MAP_W + 18) * GameData.TILE_W * 0.5
+	var y_min: float = -300.0
+	var y_max: float = float(GameData.MAP_W + GameData.MAP_H + GameData.HIGHWAY_LEN + 8) * GameData.TILE_H * 0.5
+	cam.position = Vector2(clampf(cam.position.x, x_min, x_max), clampf(cam.position.y, y_min, y_max))
 
 
 func _pan(relative: Vector2) -> void:
@@ -197,6 +199,17 @@ func start_road_mode(erase: bool = false) -> void:
 	mode_changed.emit()
 
 
+func start_rail_mode() -> void:
+	select(-1)
+	ghost_type = ""
+	moving_uid = -1
+	mode = GameData.Mode.RAIL
+	_paint_halt = false
+	_last_paint_cell = Vector2i(-999, -999)
+	_redraw_all()
+	mode_changed.emit()
+
+
 func start_upgrade_mode() -> void:
 	select(-1)
 	ghost_type = ""
@@ -208,7 +221,7 @@ func start_upgrade_mode() -> void:
 
 
 func _is_paint_mode() -> bool:
-	return mode == GameData.Mode.ROAD or mode == GameData.Mode.ERASE or mode == GameData.Mode.UPGRADE
+	return mode == GameData.Mode.ROAD or mode == GameData.Mode.RAIL or mode == GameData.Mode.ERASE or mode == GameData.Mode.UPGRADE
 
 
 func _half(type: String, b_level: int = 1) -> Vector2i:
@@ -251,8 +264,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		_on_mouse_motion(event as InputEventMouseMotion)
 
 
+func _is_over_ui(pos: Vector2) -> bool:
+	if hud_ref != null and is_instance_valid(hud_ref) and hud_ref.has_method("is_ui_blocking"):
+		if bool(hud_ref.call("is_ui_blocking", pos)):
+			return true
+	return false
+
+
 func _on_screen_touch(e: InputEventScreenTouch) -> void:
 	if e.pressed:
+		if _is_over_ui(e.position):
+			return
 		_touches[e.index] = e.position
 		if _touches.size() >= 2:
 			_multi = true
@@ -287,19 +309,24 @@ func _on_screen_drag(e: InputEventScreenDrag) -> void:
 
 func _on_mouse_button(e: InputEventMouseButton) -> void:
 	if e.button_index == MOUSE_BUTTON_WHEEL_UP:
-		if e.pressed:
+		if e.pressed and not _is_over_ui(e.position):
 			_zoom_at(e.position, 1.1)
 		return
 	if e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		if e.pressed:
+		if e.pressed and not _is_over_ui(e.position):
 			_zoom_at(e.position, 1.0 / 1.1)
 		return
 	if e.button_index == MOUSE_BUTTON_RIGHT or e.button_index == MOUSE_BUTTON_MIDDLE:
+		if e.pressed and _is_over_ui(e.position):
+			return
 		_right_pan = e.pressed
 		return
 	if e.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if e.pressed:
+		if _is_over_ui(e.position):
+			_pressed = false
+			return
 		_pressed = true
 		_moved = false
 		_multi = false
@@ -360,7 +387,7 @@ func _on_tap(pos: Vector2) -> void:
 		if uid != -1:
 			select(uid)
 			building_tapped.emit(uid)
-		elif GameData.in_bounds(cell) and not GameState.is_unlocked(cell):
+		elif GameData.in_bounds(cell) and GameData.is_valid_zone(GameData.zone_of(cell)) and not GameState.is_unlocked(cell):
 			select(-1)
 			zone_tapped.emit(GameData.zone_of(cell))
 		else:
@@ -386,6 +413,8 @@ func _paint_at(pos: Vector2) -> void:
 		return
 	_last_paint_cell = cell
 	if mode == GameData.Mode.ERASE:
+		if GameState.rails.has(cell) and GameState.remove_rail(cell):
+			return
 		GameState.remove_road(cell)
 	elif mode == GameData.Mode.UPGRADE:
 		if not GameState.roads.has(cell):
@@ -394,6 +423,14 @@ func _paint_at(pos: Vector2) -> void:
 		if why != "" and why != "x" and why != "Ya es de nivel máximo":
 			GameState.notify(why)
 			_paint_halt = true
+	elif mode == GameData.Mode.RAIL:
+		if GameState.rails.has(cell):
+			return
+		if GameState.coins < GameData.RAIL_COST:
+			GameState.notify("No tienes suficientes monedas")
+			_paint_halt = true
+			return
+		GameState.place_rail(cell)
 	else:
 		if GameState.roads.has(cell) or not GameState.is_cell_free(cell):
 			return

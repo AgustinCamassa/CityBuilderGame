@@ -38,13 +38,59 @@ func building_at(cell: Vector2i) -> int:
 
 
 # --- Zonas --------------------------------------------------------------------
+func is_biome_unlocked(b_id: String) -> bool:
+	if b_id == "centro":
+		return true
+	for z in zones:
+		if GameData.zone_biome(z) == b_id:
+			return true
+	return false
+
+
+func unlocked_outer_biomes() -> Array:
+	var out: Array = []
+	for z in zones:
+		var b: String = GameData.zone_biome(z)
+		if b != "" and b != "centro" and not out.has(b):
+			out.append(b)
+	return out
+
+
+func unlocked_special_biomes_count() -> int:
+	var count: int = 0
+	for b in unlocked_outer_biomes():
+		if GameData.is_special_biome(String(b)):
+			count += 1
+	return count
+
+
+func next_outer_island_pop_req() -> int:
+	return int(GameData.OUTER_ISLAND_POP_REQS[mini(unlocked_outer_biomes().size(), GameData.OUTER_ISLAND_POP_REQS.size() - 1)])
+
+
+func special_island_gem_cost() -> int:
+	return int(GameData.SPECIAL_ISLAND_GEM_COSTS[mini(unlocked_special_biomes_count(), GameData.SPECIAL_ISLAND_GEM_COSTS.size() - 1)])
+
+
+func is_first_zone_of_outer_island(z: Vector2i) -> bool:
+	var b: String = GameData.zone_biome(z)
+	return b != "" and b != "centro" and not is_biome_unlocked(b)
+
+
 func is_unlocked(cell: Vector2i) -> bool:
-	return GameData.in_bounds(cell) and zones.has(GameData.zone_of(cell))
+	var z: Vector2i = GameData.zone_of(cell)
+	return GameData.in_bounds(cell) and GameData.is_valid_zone(z) and zones.has(z)
 
 
 func zone_adjacent(z: Vector2i) -> bool:
+	if not GameData.is_valid_zone(z):
+		return false
 	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		if zones.has(z + d):
+		var nz: Vector2i = z + d
+		if GameData.is_valid_zone(nz) and zones.has(nz):
+			return true
+	for bz in GameData.cross_gap_neighbors(z):
+		if zones.has(bz):
 			return true
 	return false
 
@@ -54,10 +100,33 @@ func zone_adjacent(z: Vector2i) -> bool:
 func zone_block_reason(z: Vector2i, ignore_items: bool = false) -> String:
 	if z.x < 0 or z.y < 0 or z.x >= GameData.ZONES or z.y >= GameData.ZONES:
 		return "Fuera del mapa"
+	if not GameData.is_valid_zone(z):
+		return "Margen natural no construible"
 	if zones.has(z):
 		return "Ya desbloqueada"
 	if not zone_adjacent(z):
 		return "Desbloquea antes una zona vecina"
+	if is_first_zone_of_outer_island(z):
+		var outer_pop: int = next_outer_island_pop_req()
+		if int(stats.get("pop", 0)) < outer_pop:
+			return "Requiere %d hab. para nueva isla" % outer_pop
+		var b_id: String = GameData.zone_biome(z)
+		if GameData.is_special_biome(b_id):
+			var reqs: Array = GameData.special_biome_reqs(b_id)
+			if reqs.size() >= 2:
+				var r0: String = String(reqs[0])
+				var r1: String = String(reqs[1])
+				if not is_biome_unlocked(r0) or not is_biome_unlocked(r1):
+					return "Requiere desbloquear %s y %s" % [GameData.BIOMES[r0]["name"], GameData.BIOMES[r1]["name"]]
+			var gem_cost: int = special_island_gem_cost()
+			if simcash < gem_cost:
+				return "Requiere %d Diamantes" % gem_cost
+			return ""
+		if coins < GameData.zone_cost(z):
+			return "Faltan monedas"
+		if not ignore_items and specials_missing(GameData.zone_items(z)) > 0:
+			return "Faltan materiales"
+		return ""
 	if level < GameData.zone_level_req(z):
 		return "Requiere nivel %d" % GameData.zone_level_req(z)
 	var req_pop: int = GameData.zone_pop_req(z)
@@ -70,36 +139,98 @@ func zone_block_reason(z: Vector2i, ignore_items: bool = false) -> String:
 	return ""
 
 
+func sync_bridge_roads() -> void:
+	for link in GameData.BRIDGE_LINKS:
+		if zones.has(link["za"]) and zones.has(link["zb"]):
+			var blv: int = int(link.get("lv", 2))
+			for bc in GameData.bridge_cells_of(link):
+				if not roads.has(bc):
+					roads[bc] = blv
+	for rlink in GameData.RAIL_BRIDGE_LINKS:
+		if zones.has(rlink["za"]) and zones.has(rlink["zb"]):
+			for rc in GameData.rail_bridge_cells_of(rlink):
+				if not rails.has(rc):
+					rails[rc] = true
+
+
+func _seed_zone_corridor(z: Vector2i) -> void:
+	if z != Vector2i(5, 9) and z != Vector2i(5, 10):
+		return
+	var zr: Rect2i = GameData.zone_rect(z)
+	for hy in range(zr.position.y, zr.position.y + zr.size.y):
+		var hc := Vector2i(GameData.ENTRY.x, hy)
+		if not roads.has(hc) and building_at(hc) == -1 and not rails.has(hc):
+			roads[hc] = 4
+		var rc := Vector2i(GameData.RAIL_ENTRY.x, hy)
+		if not rails.has(rc) and building_at(rc) == -1 and not roads.has(rc):
+			rails[rc] = true
+
+
 func unlock_zone(z: Vector2i, use_simcash: bool = false) -> bool:
+	var first_outer: bool = is_first_zone_of_outer_island(z)
+	var b_id: String = GameData.zone_biome(z)
 	var why: String = zone_block_reason(z, true)
 	if why != "":
 		notify(why)
 		return false
+	if first_outer and GameData.is_special_biome(b_id):
+		var gem_cost: int = special_island_gem_cost()
+		if not spend(0, gem_cost):
+			notify("Requiere %d Diamantes" % gem_cost)
+			return false
+		zones[z] = true
+		_seed_zone_corridor(z)
+		sync_bridge_roads()
+		add_xp(150)
+		recompute_stats()
+		city_changed.emit()
+		state_changed.emit()
+		notify("¡Isla especial %s desbloqueada!" % String(GameData.BIOMES[b_id]["name"]))
+		return true
 	if not pay_specials(GameData.zone_items(z), use_simcash):
 		return false
 	spend(GameData.zone_cost(z))
 	zones[z] = true
+	_seed_zone_corridor(z)
+	sync_bridge_roads()
 	add_xp(25 * GameData.zone_dist(z))
 	recompute_stats()
 	city_changed.emit()
-	notify("¡Nueva zona desbloqueada!")
+	state_changed.emit()
+	if first_outer:
+		notify("¡Nueva isla %s desbloqueada!" % String(GameData.BIOMES[b_id]["name"]))
+	else:
+		notify("¡Nueva zona desbloqueada!")
 	return true
 
 
 func is_cell_free(cell: Vector2i, ignore_uid: int = -1) -> bool:
 	if not is_unlocked(cell):
 		return false
-	if roads.has(cell):
+	if GameData.is_protected_road(cell) or GameData.is_protected_rail(cell):
+		return false
+	if roads.has(cell) or rails.has(cell):
 		return false
 	var u: int = building_at(cell)
 	return u == -1 or u == ignore_uid
 
 
-func can_place(type: String, cell: Vector2i, ignore_uid: int = -1, b_level: int = 1) -> bool:
+func can_place_reason(type: String, cell: Vector2i, ignore_uid: int = -1, b_level: int = 1) -> String:
+	var d: Dictionary = GameData.BUILDINGS[type]
+	var sz: Vector2i = GameData.size_of(type, b_level)
+	var req_biome: String = String(d.get("biome", ""))
+	if bool(d.get("coastal_east", false)) and cell.x + sz.x != GameData.MAP_W:
+		return "El puerto debe colocarse pegado al océano en la costa este de la Playa."
 	for c in footprint(type, cell, b_level):
 		if not is_cell_free(c, ignore_uid):
-			return false
-	return true
+			return "Espacio ocupado o bloqueado"
+		if req_biome != "" and GameData.zone_biome(GameData.zone_of(c)) != req_biome:
+			return "Solo se puede construir en %s" % String(GameData.BIOMES[req_biome]["name"])
+	return ""
+
+
+func can_place(type: String, cell: Vector2i, ignore_uid: int = -1, b_level: int = 1) -> bool:
+	return can_place_reason(type, cell, ignore_uid, b_level) == ""
 
 
 func can_grow_building(uid: int, new_level: int) -> bool:
@@ -135,15 +266,23 @@ func build_block_reason(type: String) -> String:
 	var d: Dictionary = GameData.BUILDINGS[type]
 	if level < int(d["level"]):
 		return "Requiere nivel %d" % int(d["level"])
+	if d.has("biome") and not is_biome_unlocked(String(d["biome"])):
+		return "Desbloquea %s" % String(GameData.BIOMES[String(d["biome"])]["name"])
 	if bool(d.get("unique", false)) and buildings_of_type(type).size() >= 1:
 		return "Máximo 1 en la ciudad"
 	var kind: String = String(d["kind"])
+	if kind == "house":
+		var uwhy: String = house_utility_block_reason(type)
+		if uwhy != "":
+			return uwhy
 	if kind == "transit":
 		var ttype: String = String(d.get("transit_type", ""))
 		if ttype == "bus" and not has_transit_hub("bus"):
 			return "Requiere Central de autobuses"
 		if ttype == "metro" and not has_transit_hub("metro"):
 			return "Requiere Estación central de metro"
+		if ttype == "tren" and not has_transit_hub("tren"):
+			return "Requiere Estación central de tren"
 	if kind == "factory" or kind == "shop":
 		var list: Array = buildings_of_type(type)
 		if list.size() >= 2:
@@ -179,6 +318,33 @@ func tax_interval() -> float:
 
 
 # --- Crear, mover y demoler ---------------------------------------------------
+func draw_next_variant(type: String, lv: int) -> Vector2i:
+	var k: String = "%s_%d" % [type, lv]
+	var all_v: Array = GameData.all_variants_for(type, lv)
+	if all_v.is_empty():
+		return Vector2i(1, 1)
+	if not variant_bags.has(k) or (variant_bags[k] as Array).is_empty():
+		var first_time: bool = not variant_bags.has(k)
+		var used: Dictionary = {}
+		if first_time:
+			for b in buildings.values():
+				if String(b.get("type", "")) == type and int(b.get("level", 1)) == lv:
+					used[Vector2i(int(b.get("design", 0)), int(b.get("color", 0)))] = true
+		var pool: Array = []
+		for v in all_v:
+			if not first_time or not used.has(v):
+				pool.append([v.x, v.y])
+		if pool.is_empty():
+			for v in all_v:
+				pool.append([v.x, v.y])
+		variant_bags[k] = pool
+	var bag: Array = variant_bags[k]
+	var idx: int = randi() % bag.size()
+	var pair: Array = bag[idx]
+	bag.remove_at(idx)
+	return Vector2i(int(pair[0]), int(pair[1]))
+
+
 func new_building_dict(type: String, cell: Vector2i, built_at: float) -> Dictionary:
 	var uid: int = next_uid
 	next_uid += 1
@@ -188,7 +354,7 @@ func new_building_dict(type: String, cell: Vector2i, built_at: float) -> Diction
 	}
 	var kind: String = GameData.BUILDINGS[type]["kind"]
 	if kind == "house":
-		var v: Vector2i = GameData.random_house_variant_for(type, 1)
+		var v: Vector2i = draw_next_variant(type, 1)
 		b["design"] = v.x
 		b["color"] = v.y
 		b["tax_at"] = built_at + tax_interval()
@@ -196,7 +362,7 @@ func new_building_dict(type: String, cell: Vector2i, built_at: float) -> Diction
 		b["inc"] = ""
 		b["inc_auto"] = 0.0
 	elif kind == "office":
-		var vo: Vector2i = GameData.random_office_variant_for(type, 1)
+		var vo: Vector2i = draw_next_variant(type, 1)
 		b["design"] = vo.x
 		b["color"] = vo.y
 		b["tax_at"] = built_at + tax_interval()
@@ -213,10 +379,24 @@ func new_building_dict(type: String, cell: Vector2i, built_at: float) -> Diction
 	return b
 
 
+func _play_audio(method_name: String, arg = null) -> void:
+	if not is_inside_tree():
+		return
+	var am: Node = get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method(method_name):
+		if arg == null:
+			am.call(method_name)
+		else:
+			am.call(method_name, arg)
+
+
 ## Coloca un edificio. gratis=true lo coloca sin coste y terminado.
 func place_building(type: String, cell: Vector2i, gratis: bool = false) -> int:
 	var d: Dictionary = GameData.BUILDINGS[type]
-	if not can_place(type, cell):
+	var place_why: String = can_place_reason(type, cell)
+	if place_why != "":
+		if not gratis:
+			notify(place_why)
 		return -1
 	var cost: int = int(d["cost"])
 	var built_at: float = now()
@@ -242,7 +422,12 @@ func place_building(type: String, cell: Vector2i, gratis: bool = false) -> int:
 		add_xp(maxi(5, int(cost / 20.0)))
 	city_changed.emit()
 	state_changed.emit()
+	_play_audio("play_build")
 	return uid
+
+
+func can_move(uid: int) -> bool:
+	return buildings.has(uid)
 
 
 func move_building(uid: int, cell: Vector2i) -> bool:
@@ -274,27 +459,42 @@ func demolish_building(uid: int) -> void:
 	add_coins(refund)
 	city_changed.emit()
 	notify("Edificio demolido (+%d)" % refund)
+	_play_audio("play_demolish", false)
 
 
-# --- Carreteras ---------------------------------------------------------------
+# --- Carreteras y vias ferreas ------------------------------------------------
 func is_road(cell: Vector2i) -> bool:
-	return roads.has(cell) or GameData.is_highway(cell)
+	return roads.has(cell) or (GameData.is_highway(cell) and not is_unlocked(cell))
 
 
 func road_level_at(cell: Vector2i) -> int:
-	if GameData.is_highway(cell):
+	if GameData.is_highway(cell) and not is_unlocked(cell):
 		return 3
 	return int(roads.get(cell, 0))
 
 
 func road_cap(cell: Vector2i) -> float:
-	if cell == GameData.ENTRY or GameData.is_highway(cell):
+	if GameData.is_protected_road(cell) or (GameData.is_highway(cell) and not is_unlocked(cell)):
 		return float(GameData.HIGHWAY_CAP)
 	return float(GameData.road_level_data(road_level_at(cell))["cap"])
 
 
+func _can_lay_network_on(cell: Vector2i) -> bool:
+	if not is_unlocked(cell):
+		return false
+	if GameData.is_bridge_cell(cell) or GameData.is_rail_bridge_cell(cell):
+		return false
+	if GameData.is_protected_road(cell) or GameData.is_protected_rail(cell):
+		return false
+	return building_at(cell) == -1
+
+
+func is_rail_crossing(cell: Vector2i) -> bool:
+	return is_road(cell) and has_rail_at(cell)
+
+
 func place_road(cell: Vector2i) -> bool:
-	if roads.has(cell) or not is_cell_free(cell):
+	if roads.has(cell) or not _can_lay_network_on(cell):
 		return false
 	if not spend(GameData.ROAD_COST):
 		notify("No tienes suficientes monedas")
@@ -302,23 +502,25 @@ func place_road(cell: Vector2i) -> bool:
 	roads[cell] = 1
 	recompute_stats()
 	city_changed.emit()
+	_play_audio("play_road_build")
 	return true
 
 
 func remove_road(cell: Vector2i) -> bool:
-	if not roads.has(cell) or cell == GameData.ENTRY:
+	if not roads.has(cell) or GameData.is_protected_road(cell):
 		return false
 	var refund: int = int(GameData.ROAD_COST * GameData.DEMOLISH_REFUND)
 	roads.erase(cell)
 	recompute_stats()
 	add_coins(refund)
 	city_changed.emit()
+	_play_audio("play_demolish", true)
 	return true
 
 
 ## Mejora una calle al siguiente nivel (mas carriles). Devuelve "" si salio bien o el motivo.
 func upgrade_road(cell: Vector2i, quiet: bool = false) -> String:
-	if not roads.has(cell) or cell == GameData.ENTRY:
+	if not roads.has(cell) or GameData.is_protected_road(cell):
 		return "x"
 	var lv: int = int(roads[cell])
 	if lv >= GameData.ROAD_LEVELS.size():
@@ -334,7 +536,39 @@ func upgrade_road(cell: Vector2i, quiet: bool = false) -> String:
 	city_changed.emit()
 	if not quiet:
 		notify("%s construida" % nxt["name"])
+	_play_audio("play_road_build")
 	return ""
+
+
+func can_place_rail(cell: Vector2i) -> bool:
+	if rails.has(cell):
+		return false
+	return _can_lay_network_on(cell)
+
+
+func place_rail(cell: Vector2i) -> bool:
+	if not can_place_rail(cell):
+		return false
+	if not spend(GameData.RAIL_COST):
+		notify("No tienes suficientes monedas")
+		return false
+	rails[cell] = true
+	recompute_stats()
+	city_changed.emit()
+	_play_audio("play_road_build")
+	return true
+
+
+func remove_rail(cell: Vector2i) -> bool:
+	if not rails.has(cell) or GameData.is_protected_rail(cell):
+		return false
+	var refund: int = int(GameData.RAIL_COST * GameData.DEMOLISH_REFUND)
+	rails.erase(cell)
+	recompute_stats()
+	add_coins(refund)
+	city_changed.emit()
+	_play_audio("play_demolish", true)
+	return true
 
 
 # --- Conexion y trafico ---------------------------------------------------------
@@ -342,14 +576,77 @@ func _neighbors(c: Vector2i) -> Array:
 	return [Vector2i(c.x, c.y - 1), Vector2i(c.x + 1, c.y), Vector2i(c.x, c.y + 1), Vector2i(c.x - 1, c.y)]
 
 
+func _building_perimeter(b: Dictionary) -> Array[Vector2i]:
+	var s: Vector2i = building_size(b)
+	var x0: int = int(b["x"])
+	var y0: int = int(b["y"])
+	var out: Array[Vector2i] = []
+	for dx in range(-1, s.x + 1):
+		for dy in range(-1, s.y + 1):
+			var inside_x: bool = dx >= 0 and dx < s.x
+			var inside_y: bool = dy >= 0 and dy < s.y
+			if inside_x == inside_y:
+				continue
+			out.append(Vector2i(x0 + dx, y0 + dy))
+	return out
+
+
 func _recompute_connectivity() -> void:
 	conn.clear()
 	_dist.clear()
-	if not roads.has(GameData.ENTRY):
-		roads[GameData.ENTRY] = 4
-	conn[GameData.ENTRY] = GameData.ENTRY
-	_dist[GameData.ENTRY] = 0
-	var queue: Array = [GameData.ENTRY]
+	rail_conn.clear()
+	sync_bridge_roads()
+
+	# 1. Red ferroviaria conectada a la entrada del Desierto.
+	var rail_seed: Vector2i = GameData.RAIL_ENTRY
+	if zones.has(Vector2i(5, 10)):
+		rail_seed = Vector2i(GameData.RAIL_ENTRY.x, 131)
+	elif zones.has(Vector2i(5, 9)):
+		rail_seed = Vector2i(GameData.RAIL_ENTRY.x, 119)
+	var r_queue: Array = []
+	if rails.has(rail_seed):
+		rail_conn[rail_seed] = true
+		r_queue.append(rail_seed)
+	var r_head: int = 0
+	while r_head < r_queue.size():
+		var rc: Vector2i = r_queue[r_head]
+		r_head += 1
+		for n in _neighbors(rc):
+			if rails.has(n) and not rail_conn.has(n):
+				rail_conn[n] = true
+				r_queue.append(n)
+
+	# 2. Carreteras conectadas al Desierto (autopista o estaciones de tren conectadas a rail_conn).
+	var road_seed: Vector2i = GameData.ENTRY
+	if zones.has(Vector2i(5, 10)):
+		road_seed = Vector2i(GameData.ENTRY.x, 131)
+	elif zones.has(Vector2i(5, 9)):
+		road_seed = Vector2i(GameData.ENTRY.x, 119)
+	var queue: Array = []
+	if roads.has(road_seed):
+		conn[road_seed] = road_seed
+		_dist[road_seed] = 0
+		queue.append(road_seed)
+
+	for b in buildings.values():
+		if not is_built(b):
+			continue
+		var d: Dictionary = GameData.BUILDINGS[b["type"]]
+		var k: String = String(d["kind"])
+		if (k == "transit_hub" or k == "transit") and String(d.get("transit_type", "")) == "tren":
+			var perim: Array[Vector2i] = _building_perimeter(b)
+			var rail_ok: bool = false
+			for pc in perim:
+				if rail_conn.has(pc):
+					rail_ok = true
+					break
+			if rail_ok:
+				for pc in perim:
+					if roads.has(pc) and not conn.has(pc):
+						conn[pc] = pc
+						_dist[pc] = 0
+						queue.append(pc)
+
 	var head: int = 0
 	while head < queue.size():
 		var c: Vector2i = queue[head]
@@ -362,21 +659,12 @@ func _recompute_connectivity() -> void:
 
 
 func _access_cell(b: Dictionary) -> Vector2i:
-	var s: Vector2i = building_size(b)
-	var x0: int = int(b["x"])
-	var y0: int = int(b["y"])
 	var best: Vector2i = Vector2i(-1, -1)
 	var best_d: int = 1 << 30
-	for dx in range(-1, s.x + 1):
-		for dy in range(-1, s.y + 1):
-			var inside_x: bool = dx >= 0 and dx < s.x
-			var inside_y: bool = dy >= 0 and dy < s.y
-			if inside_x == inside_y:
-				continue
-			var c: Vector2i = Vector2i(x0 + dx, y0 + dy)
-			if _dist.has(c) and int(_dist[c]) < best_d:
-				best_d = int(_dist[c])
-				best = c
+	for c in _building_perimeter(b):
+		if _dist.has(c) and int(_dist[c]) < best_d:
+			best_d = int(_dist[c])
+			best = c
 	return best
 
 
@@ -412,7 +700,7 @@ func _compute_traffic() -> void:
 		var steps: int = 0
 		while steps < TRAFFIC_REACH and conn.has(c):
 			traffic[c] = float(traffic.get(c, 0.0)) + load_n
-			if c == GameData.ENTRY:
+			if conn[c] == c:
 				break
 			c = conn[c]
 			steps += 1
@@ -424,7 +712,7 @@ func _compute_traffic() -> void:
 			var st: int = 0
 			while st < TRAFFIC_REACH and conn.has(c2):
 				worst = maxf(worst, traffic_ratio(c2))
-				if c2 == GameData.ENTRY:
+				if conn[c2] == c2:
 					break
 				c2 = conn[c2]
 				st += 1
@@ -506,10 +794,15 @@ func house_pop(b: Dictionary) -> int:
 	return int(d["pop"])
 
 
+## Consumo equivalente de utilidades de un tipo de vivienda en el nivel 'lv'.
+func house_util_pop_for_type(type: String, lv: int = 1) -> int:
+	var d: Dictionary = GameData.house_type_data(type, lv)
+	return maxi(1, roundi(float(d["pop"]) * float(d.get("util_mult", 1.0))))
+
+
 ## Consumo equivalente de utilidades de una vivienda (turismo x2, green x0.5, normal/clasica x1).
 func house_util_pop(b: Dictionary) -> int:
-	var d: Dictionary = GameData.house_type_data(String(b["type"]), int(b["level"]))
-	return maxi(1, roundi(float(d["pop"]) * float(d.get("util_mult", 1.0))))
+	return house_util_pop_for_type(String(b["type"]), int(b["level"]))
 
 
 func utility_demand(u: String, pop: int) -> int:
@@ -528,6 +821,30 @@ func utility_active(u: String) -> bool:
 func utility_ok(u: String) -> bool:
 	var info: Dictionary = (stats.get("util", {}) as Dictionary).get(u, {})
 	return bool(info.get("ok", true))
+
+
+## Devuelve "" si las utilidades basicas cubren el margen de una nueva vivienda Nv.1.
+func house_utility_block_reason(type: String) -> String:
+	var base_u: int = house_util_pop_for_type(type, 1)
+	var util_map: Dictionary = stats.get("util", {})
+	for u in ["energia", "agua", "alcantarillado", "residuos"]:
+		if u != "energia" and u != "agua" and not utility_active(u):
+			continue
+		var info: Dictionary = util_map.get(u, {})
+		var supply: int = int(info.get("supply", 0))
+		var demand: int = int(info.get("demand", 0))
+		if info.is_empty():
+			if u == "energia":
+				supply = int(stats.get("power_supply", 0))
+				demand = int(stats.get("power_demand", 0))
+			elif u == "agua":
+				supply = int(stats.get("water_supply", 0))
+				demand = int(stats.get("water_demand", 0))
+		var extra: int = utility_demand(u, base_u)
+		if supply < demand + extra:
+			var uname: String = String(GameData.UTILITIES.get(u, {}).get("name", u))
+			return "Necesitas más %s (+%d de margen para esta vivienda)" % [uname, extra]
+	return ""
 
 
 ## true si la capacidad total instalada del servicio 'sid' cubre a la poblacion actual.
@@ -563,6 +880,7 @@ func recompute_stats() -> void:
 	var leisure_boost_raw: float = 0.0
 	var tourism_leisure: int = 0
 	var tourism_houses: int = 0
+	var special_island_tourism: int = unlocked_special_biomes_count() * 8
 	var admin_supply: int = 0
 	var tech_supply: int = 0
 	var tech_demand: int = 0
@@ -571,6 +889,7 @@ func recompute_stats() -> void:
 	var offices_count: int = 0
 	var hub_bus: bool = has_transit_hub("bus", true)
 	var hub_metro: bool = has_transit_hub("metro", true)
+	var hub_tren: bool = has_transit_hub("tren", true)
 	var transit_boost: float = 1.5 if has_policy("transporte_gratis") else 1.0
 	var industry_poll: float = 1.5 if has_policy("fomento_industrial") else 1.0
 	var park_f: float = 1.25 if has_policy("barrios_verdes") else 1.0
@@ -584,6 +903,9 @@ func recompute_stats() -> void:
 		var d: Dictionary = GameData.BUILDINGS[t]
 		var kind: String = d["kind"]
 		var ctr: Vector2 = center_of(b)
+		var b_biome: String = GameData.zone_biome(GameData.zone_of(Vector2i(int(b["x"]), int(b["y"]))))
+		if kind != "house" and GameData.is_special_biome(b_biome):
+			special_island_tourism += 5
 		if d.has("tourism"):
 			tourism_leisure += int(d["tourism"])
 		if d.has("tech_req"):
@@ -626,7 +948,7 @@ func recompute_stats() -> void:
 				svc_cap[sid] = int(svc_cap.get(sid, 0)) + int(d["capacity"])
 			"transit":
 				var ttype: String = String(d.get("transit_type", ""))
-				var hub_ok: bool = (ttype == "bus" and hub_bus) or (ttype == "metro" and hub_metro)
+				var hub_ok: bool = (ttype == "bus" and hub_bus) or (ttype == "metro" and hub_metro) or (ttype == "tren" and hub_tren)
 				if hub_ok:
 					transit_raw.append({
 						"c": ctr, "r": float(d.get("radius", 6.0)),
@@ -650,7 +972,7 @@ func recompute_stats() -> void:
 		for bs in boost_sources:
 			bs["b"] = float(bs["b"]) * tech_factor
 			bs["happy"] = float(bs["happy"]) * tech_factor
-	var tourism_pts: int = roundi(float(tourism_leisure) * tech_factor) + tourism_houses
+	var tourism_pts: int = roundi(float(tourism_leisure) * tech_factor) + tourism_houses + special_island_tourism
 
 	for tr in transit_raw:
 		var red: float = float(tr["red"]) * tech_factor
@@ -806,7 +1128,8 @@ func recompute_stats() -> void:
 		"leisure_cap": leisure_cap, "leisure_demand": pop, "leisure_ok": leisure_cap >= pop,
 		"leisure_boost": global_boost, "leisure_raw": leisure_boost_raw,
 		"tourism": tourism_pts, "tourism_level": GameData.tourism_level(tourism_pts),
-		"hub_bus": hub_bus, "hub_metro": hub_metro,
+		"special_island_tourism": special_island_tourism,
+		"hub_bus": hub_bus, "hub_metro": hub_metro, "hub_tren": hub_tren,
 		"congested": congested, "worst_traffic": worst_ratio, "polluted": polluted,
 	}
 
@@ -889,7 +1212,7 @@ func collect_all_taxes() -> int:
 		else:
 			notify("Impuestos de %d viviendas: +%d monedas" % [count, net])
 		tax_collected.emit(count)
-		roll_special(GameData.DROP_TAX)
+		roll_special(GameData.DROP_TAX, "Cobro de impuestos")
 	return count
 
 
@@ -954,9 +1277,10 @@ func upgrade_house(uid: int) -> bool:
 		notify("Faltan bienes para mejorar la vivienda")
 		return false
 	consume_goods(need)
-	b["level"] = int(b["level"]) + 1
+	var next_lv: int = int(b["level"]) + 1
 	var t_name: String = String(b["type"])
-	var v: Vector2i = GameData.random_house_variant_for(t_name, int(b["level"]))
+	var v: Vector2i = draw_next_variant(t_name, next_lv)
+	b["level"] = next_lv
 	b["design"] = v.x
 	b["color"] = v.y
 	recompute_stats()
@@ -965,6 +1289,7 @@ func upgrade_house(uid: int) -> bool:
 	city_changed.emit()
 	notify("¡%s mejorada al nivel %d!" % [GameData.BUILDINGS[t_name]["name"], int(b["level"])])
 	house_upgraded.emit(int(b["level"]))
+	_play_audio("play_build")
 	return true
 
 
@@ -1024,9 +1349,10 @@ func upgrade_office(uid: int) -> bool:
 		notify("Faltan bienes para mejorar la oficina")
 		return false
 	consume_goods(need)
-	b["level"] = int(b["level"]) + 1
+	var next_lv: int = int(b["level"]) + 1
 	var t_name: String = String(b["type"])
-	var vo: Vector2i = GameData.random_office_variant_for(t_name, int(b["level"]))
+	var vo: Vector2i = draw_next_variant(t_name, next_lv)
+	b["level"] = next_lv
 	b["design"] = vo.x
 	b["color"] = vo.y
 	recompute_stats()
@@ -1042,4 +1368,5 @@ func upgrade_office(uid: int) -> bool:
 	add_pass_points(int(GameData.PASS_POINTS["office"]))
 	city_changed.emit()
 	notify("¡%s mejorada al nivel %d! (%s)" % [GameData.BUILDINGS[t_name]["name"], int(b["level"]), stat_msg])
+	_play_audio("play_build")
 	return true

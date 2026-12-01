@@ -22,6 +22,7 @@ config/icon="res://icon.svg"
 GameData="*res://scripts/game_data.gd"
 GameState="*res://scripts/game_state.gd"
 Monetization="*res://scripts/monetization.gd"
+AudioManager="*res://scripts/audio_manager.gd"
 
 [display]
 

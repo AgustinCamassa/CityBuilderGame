@@ -4,21 +4,81 @@ extends Node
 ## Todo el balance (costes, tiempos, recompensas) se ajusta desde este archivo.
 
 # Modos de interaccion con el mapa.
-enum Mode { NORMAL, PLACE, ROAD, ERASE, UPGRADE }
+enum Mode { NORMAL, PLACE, ROAD, RAIL, ERASE, UPGRADE }
 
-# --- Mapa isometrico -------------------------------------------------------
-const MAP_W := 60
-const MAP_H := 60
-const ZONE_SIZE := 12             # el mapa se divide en 5x5 zonas de 12x12 casillas
-const ZONES := 5
-const START_ZONE := Vector2i(2, 4)
-const ENTRY := Vector2i(29, 59)   # casilla de entrada de la autopista (borde sur del mapa)
-const HIGHWAY_LEN := 26           # casillas de autopista dibujadas fuera del mapa
+# --- Mapa isometrico: Isla Central (5x5) + 4 Islas Principales (2x5) + 4 Islas Especiales (2x2) ---
+# Cuadricula de 11x11 zonas de 12x12 casillas; las filas/columnas 2 y 8 forman el margen
+# natural no construible de 12 casillas para fusionar los biomas sin cortes bruscos.
+const MAP_W := 132
+const MAP_H := 132
+const ZONE_SIZE := 12             # cada zona mide 12x12 casillas
+const ZONES := 11                 # rejilla total 11x11 (incluye margenes 2 y 8 -> 81 zonas desbloqueables)
+const UNLOCKABLE_ZONES := 81      # 25 centro + 4x10 principales + 4x4 especiales
+const START_ZONE := Vector2i(5, 7)
+const ENTRY := Vector2i(65, 95)   # entrada de la autopista en el borde sur de la isla central
+const RAIL_ENTRY := Vector2i(62, 95)
+const RAIL_COST := 25
+const HIGHWAY_LEN := 26           # casillas de autopista dibujadas fuera del borde sur (y >= 132)
 const TILE_W := 128
 const TILE_H := 64
 
+# Biomas del archipielago y puentes entre islas
+const BIOME_ORDER := ["centro", "nieve", "montana", "desierto", "playa", "indigena", "griego", "fantasma", "cyberpunk"]
+const BIOMES := {
+	"centro": {"name": "Ciudad Central", "sub": "Pradera templada (5x5)", "color": Color("6cb85b")},
+	"nieve": {"name": "Glaciares Boreales", "sub": "Nieve y glaciares (2x5)", "color": Color("7ed6f4")},
+	"montana": {"name": "Cordillera Alta", "sub": "Montañas rocosas (2x5)", "color": Color("a67c52")},
+	"desierto": {"name": "Cañón Colorado", "sub": "Desierto rojizo (2x5)", "color": Color("d96443")},
+	"playa": {"name": "Costa Dorada", "sub": "Playas y océano azul (2x5)", "color": Color("f0cb5c")},
+	"indigena": {"name": "Tierras Ancestrales", "sub": "Tribus indígenas (2x2)", "color": Color("d89b48")},
+	"griego": {"name": "Olimpo Celestial", "sub": "Dioses griegos (2x2)", "color": Color("e6d49c")},
+	"fantasma": {"name": "Valle Espectral", "sub": "Fantasmas y espíritus (2x2)", "color": Color("6f8fa8")},
+	"cyberpunk": {"name": "Distrito Neón 2099", "sub": "Cyberpunk futurista (2x2)", "color": Color("4cc9e0")},
+}
+const MEDIUM_BIOMES := ["nieve", "montana", "desierto", "playa"]
+const SPECIAL_BIOMES := ["indigena", "griego", "fantasma", "cyberpunk"]
+const SPECIAL_BIOME_REQS := {
+	"indigena": ["nieve", "montana"],
+	"griego": ["nieve", "playa"],
+	"fantasma": ["montana", "desierto"],
+	"cyberpunk": ["desierto", "playa"],
+}
+const OUTER_ISLAND_POP_REQS := [250, 650, 1300, 2200, 3500, 5200, 7400, 10000]
+const SPECIAL_ISLAND_GEM_COSTS := [45, 75, 115, 165]
+
+# Conexiones de puente a traves del margen no construible (za <-> zb, coord en casillas)
+const BRIDGE_LINKS := [
+	{"za": Vector2i(5, 3), "zb": Vector2i(5, 1), "axis": "y", "fixed": 65, "from": 24, "to": 35, "lv": 2},
+	{"za": Vector2i(5, 7), "zb": Vector2i(5, 9), "axis": "y", "fixed": 65, "from": 96, "to": 107, "lv": 4},
+	{"za": Vector2i(3, 5), "zb": Vector2i(1, 5), "axis": "x", "fixed": 65, "from": 24, "to": 35, "lv": 2},
+	{"za": Vector2i(7, 5), "zb": Vector2i(9, 5), "axis": "x", "fixed": 65, "from": 96, "to": 107, "lv": 2},
+	{"za": Vector2i(3, 1), "zb": Vector2i(1, 1), "axis": "x", "fixed": 17, "from": 24, "to": 35, "lv": 2},
+	{"za": Vector2i(1, 3), "zb": Vector2i(1, 1), "axis": "y", "fixed": 17, "from": 24, "to": 35, "lv": 2},
+	{"za": Vector2i(7, 1), "zb": Vector2i(9, 1), "axis": "x", "fixed": 17, "from": 96, "to": 107, "lv": 2},
+	{"za": Vector2i(9, 3), "zb": Vector2i(9, 1), "axis": "y", "fixed": 113, "from": 24, "to": 35, "lv": 2},
+	{"za": Vector2i(3, 9), "zb": Vector2i(1, 9), "axis": "x", "fixed": 113, "from": 24, "to": 35, "lv": 2},
+	{"za": Vector2i(1, 7), "zb": Vector2i(1, 9), "axis": "y", "fixed": 17, "from": 96, "to": 107, "lv": 2},
+	{"za": Vector2i(7, 9), "zb": Vector2i(9, 9), "axis": "x", "fixed": 113, "from": 96, "to": 107, "lv": 2},
+	{"za": Vector2i(9, 7), "zb": Vector2i(9, 9), "axis": "y", "fixed": 113, "from": 96, "to": 107, "lv": 2},
+]
+
+const RAIL_BRIDGE_LINKS := [
+	{"za": Vector2i(5, 3), "zb": Vector2i(5, 1), "axis": "y", "fixed": 62, "from": 24, "to": 35},
+	{"za": Vector2i(5, 7), "zb": Vector2i(5, 9), "axis": "y", "fixed": 62, "from": 96, "to": 107},
+	{"za": Vector2i(3, 5), "zb": Vector2i(1, 5), "axis": "x", "fixed": 62, "from": 24, "to": 35},
+	{"za": Vector2i(7, 5), "zb": Vector2i(9, 5), "axis": "x", "fixed": 62, "from": 96, "to": 107},
+	{"za": Vector2i(0, 3), "zb": Vector2i(0, 1), "axis": "y", "fixed": 6, "from": 24, "to": 35},
+	{"za": Vector2i(3, 0), "zb": Vector2i(1, 0), "axis": "x", "fixed": 6, "from": 24, "to": 35},
+	{"za": Vector2i(7, 0), "zb": Vector2i(9, 0), "axis": "x", "fixed": 6, "from": 96, "to": 107},
+	{"za": Vector2i(10, 3), "zb": Vector2i(10, 1), "axis": "y", "fixed": 125, "from": 24, "to": 35},
+	{"za": Vector2i(0, 7), "zb": Vector2i(0, 9), "axis": "y", "fixed": 6, "from": 96, "to": 107},
+	{"za": Vector2i(3, 10), "zb": Vector2i(1, 10), "axis": "x", "fixed": 125, "from": 24, "to": 35},
+	{"za": Vector2i(7, 10), "zb": Vector2i(9, 10), "axis": "x", "fixed": 125, "from": 96, "to": 107},
+	{"za": Vector2i(10, 7), "zb": Vector2i(10, 9), "axis": "y", "fixed": 125, "from": 96, "to": 107},
+]
+
 # --- Economia general ------------------------------------------------------
-const START_COINS := 2500
+const START_COINS := 4000
 const START_SIMCASH := 20
 const ROAD_COST := 10
 const DEMOLISH_REFUND := 0.5      # fraccion del coste que se devuelve al demoler
@@ -27,8 +87,14 @@ const DAILY_REWARD_INTERVAL := 86400.0 # cada 24 horas (Ayuntamiento y Agencia d
 const TUTORIAL_BUILD_TIME := 3.0  # obras rapidas durante el tutorial
 const WAREHOUSE_START := 80       # capacidad inicial del almacen
 const WAREHOUSE_STEP := 30        # capacidad extra por ampliacion
-const ORDER_SLOTS := 4
+const ORDER_SLOTS := 3
 const ORDER_COOLDOWN := 40.0      # segundos hasta que aparece un pedido nuevo
+const ORDER_TIERS := [
+	{"tier": 0, "name": "Nivel 1 · Exportación por camión", "building": "", "req_level": 1, "req_text": "Disponible desde el inicio", "coin_mult": 1.35, "xp_bonus": 4, "diamonds_base": 0, "drop_chance": 0.25, "min_kinds": 1, "max_kinds": 2, "qty_mult": 1},
+	{"tier": 1, "name": "Nivel 2 · Envío por tren", "building": "estacion_central_tren", "req_level": 7, "req_text": "Construye la Estación central de tren (Nv. 7)", "coin_mult": 1.80, "xp_bonus": 12, "diamonds_base": 0, "drop_chance": 0.35, "min_kinds": 2, "max_kinds": 3, "qty_mult": 2},
+	{"tier": 2, "name": "Nivel 3 · Envío por puerto", "building": "puerto", "req_level": 11, "req_text": "Construye el Puerto marítimo en Playa (Nv. 11)", "coin_mult": 2.35, "xp_bonus": 22, "diamonds_base": 0, "drop_chance": 0.45, "min_kinds": 2, "max_kinds": 3, "qty_mult": 2},
+	{"tier": 3, "name": "Nivel 4 · Carga aérea (Aeropuerto)", "building": "aeropuerto", "req_level": 14, "req_text": "Construye el Aeropuerto internacional (Nv. 14)", "coin_mult": 3.00, "xp_bonus": 35, "diamonds_base": 2, "drop_chance": 0.55, "min_kinds": 2, "max_kinds": 4, "qty_mult": 3},
+]
 const SLOT_COST_SIMCASH := 3      # coste en Diamantes por ranura extra
 const LEVEL_UP_SIMCASH := 2       # Diamantes al subir de nivel
 
@@ -53,6 +119,7 @@ const MARKET_MAX_RATIO := 1.6     # precio maximo = 160%
 const SPECIAL_SIMCASH := 3        # Diamantes por cada material que falte
 const DROP_TAX := 0.30            # probabilidad de material al cobrar impuestos
 const DROP_GOOD := 0.04           # por cada bien recogido
+const DROP_COLLECT := DROP_GOOD
 const DROP_ORDER := 0.35          # al entregar un pedido
 const DROP_INCIDENT := 0.45       # al resolver un incidente a mano
 
@@ -102,6 +169,14 @@ const SPECIAL_HOUSE_PLAYER_LEVELS := {
 	"casa_turismo": [3, 6, 9],
 	"casa_green": [2, 5, 8],
 	"casa_clasica": [2, 5, 8],
+	"casa_nieve": [1, 4, 7],
+	"casa_montana": [1, 4, 7],
+	"casa_desierto": [1, 4, 7],
+	"casa_playa": [1, 4, 7],
+	"casa_indigena": [1, 4, 7],
+	"casa_griega": [1, 4, 7],
+	"casa_fantasma": [1, 4, 7],
+	"casa_cyberpunk": [1, 4, 7],
 }
 var SPECIAL_HOUSE_LEVELS: Dictionary = {
 	"casa_turismo": [
@@ -149,6 +224,134 @@ var SPECIAL_HOUSE_LEVELS: Dictionary = {
 		},
 		{
 			"pop": 8, "tax": 60, "load": 2, "util_mult": 1.0, "tax_mult": 2.0, "tourism": 0,
+			"upgrade": {}, "req": {},
+		},
+	],
+	"casa_nieve": [
+		{
+			"pop": 7, "tax": 15, "load": 1, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 1,
+			"upgrade": {"hielo_puro": 2, "madera": 2},
+			"req": {"util": true, "svc": ["policia"], "road": 1},
+		},
+		{
+			"pop": 16, "tax": 36, "load": 2, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 2,
+			"upgrade": {"abrigo_polar": 1, "chocolate_caliente": 1, "ladrillos": 1},
+			"req": {"util": true, "util2": true, "svc": ["policia", "bomberos"], "road": 1, "clean": true},
+		},
+		{
+			"pop": 28, "tax": 72, "load": 3, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 3,
+			"upgrade": {}, "req": {},
+		},
+	],
+	"casa_montana": [
+		{
+			"pop": 7, "tax": 15, "load": 1, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 1,
+			"upgrade": {"granito": 2, "madera": 2},
+			"req": {"util": true, "svc": ["policia"], "road": 1},
+		},
+		{
+			"pop": 16, "tax": 36, "load": 2, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 2,
+			"upgrade": {"campana_bronce": 1, "queso_curado": 1, "cemento": 1},
+			"req": {"util": true, "util2": true, "svc": ["policia", "bomberos"], "road": 1, "clean": true},
+		},
+		{
+			"pop": 28, "tax": 72, "load": 3, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 3,
+			"upgrade": {}, "req": {},
+		},
+	],
+	"casa_desierto": [
+		{
+			"pop": 7, "tax": 15, "load": 1, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 1,
+			"upgrade": {"arenisca": 2, "madera": 2},
+			"req": {"util": true, "svc": ["policia"], "road": 1},
+		},
+		{
+			"pop": 16, "tax": 36, "load": 2, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 2,
+			"upgrade": {"vasija_adobe": 1, "elixir_agave": 1, "ladrillos": 1},
+			"req": {"util": true, "util2": true, "svc": ["policia", "bomberos"], "road": 1, "clean": true},
+		},
+		{
+			"pop": 28, "tax": 72, "load": 3, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 3,
+			"upgrade": {}, "req": {},
+		},
+	],
+	"casa_playa": [
+		{
+			"pop": 7, "tax": 15, "load": 1, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 1,
+			"upgrade": {"coral_marino": 2, "madera": 2},
+			"req": {"util": true, "svc": ["policia"], "road": 1},
+		},
+		{
+			"pop": 16, "tax": 36, "load": 2, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 2,
+			"upgrade": {"tabla_surf": 1, "coctel_coco": 1, "pintura": 1},
+			"req": {"util": true, "util2": true, "svc": ["policia", "bomberos"], "road": 1, "clean": true},
+		},
+		{
+			"pop": 28, "tax": 72, "load": 3, "util_mult": 1.1, "tax_mult": 1.25, "tourism": 3,
+			"upgrade": {}, "req": {},
+		},
+	],
+	"casa_indigena": [
+		{
+			"pop": 8, "tax": 12, "load": 2, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 4,
+			"upgrade": {"jade_ancestral": 1, "madera": 2, "ladrillos": 1},
+			"req": {"util": true, "svc": ["policia"], "road": 1},
+		},
+		{
+			"pop": 18, "tax": 30, "load": 3, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 8,
+			"upgrade": {"jade_ancestral": 2, "cemento": 2, "mesa": 1},
+			"req": {"util": true, "util2": true, "svc": ["policia", "bomberos"], "road": 2, "clean": true},
+		},
+		{
+			"pop": 32, "tax": 60, "load": 4, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 14,
+			"upgrade": {}, "req": {},
+		},
+	],
+	"casa_griega": [
+		{
+			"pop": 8, "tax": 12, "load": 2, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 4,
+			"upgrade": {"ambrosia": 1, "madera": 2, "ladrillos": 1},
+			"req": {"util": true, "svc": ["policia"], "road": 1},
+		},
+		{
+			"pop": 18, "tax": 30, "load": 3, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 8,
+			"upgrade": {"ambrosia": 2, "cemento": 2, "escultura": 1},
+			"req": {"util": true, "util2": true, "svc": ["policia", "bomberos"], "road": 2, "clean": true},
+		},
+		{
+			"pop": 32, "tax": 60, "load": 4, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 14,
+			"upgrade": {}, "req": {},
+		},
+	],
+	"casa_fantasma": [
+		{
+			"pop": 8, "tax": 12, "load": 2, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 4,
+			"upgrade": {"alma_espectral": 1, "madera": 2, "ladrillos": 1},
+			"req": {"util": true, "svc": ["policia"], "road": 1},
+		},
+		{
+			"pop": 18, "tax": 30, "load": 3, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 8,
+			"upgrade": {"alma_espectral": 2, "cemento": 2, "cortinas": 1},
+			"req": {"util": true, "util2": true, "svc": ["policia", "bomberos"], "road": 2, "clean": true},
+		},
+		{
+			"pop": 32, "tax": 60, "load": 4, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 14,
+			"upgrade": {}, "req": {},
+		},
+	],
+	"casa_cyberpunk": [
+		{
+			"pop": 8, "tax": 12, "load": 2, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 4,
+			"upgrade": {"chip_cuantico": 1, "metal": 2, "silicio": 1},
+			"req": {"util": true, "svc": ["policia"], "road": 1},
+		},
+		{
+			"pop": 18, "tax": 30, "load": 3, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 8,
+			"upgrade": {"chip_cuantico": 2, "cemento": 2, "telefono": 1},
+			"req": {"util": true, "util2": true, "svc": ["policia", "bomberos"], "road": 2, "clean": true},
+		},
+		{
+			"pop": 32, "tax": 60, "load": 4, "util_mult": 2.5, "tax_mult": 5.0, "tourism": 14,
 			"upgrade": {}, "req": {},
 		},
 	],
@@ -270,6 +473,71 @@ var PROD_UPGRADES: Dictionary = {
 		{"admin": 400, "level": 15, "coins": 24000, "goods": {"escultura": 2, "cuadro": 2, "ceramica": 2}},
 		{"admin": 600, "level": 19, "coins": 42000, "goods": {"cuadro": 3, "escultura": 2, "consola": 2}},
 	],
+
+	"extractor_hielo": [
+		{"admin": 120, "level": 6, "coins": 4200, "goods": {"hielo_puro": 2, "martillo": 2}},
+		{"admin": 260, "level": 10, "coins": 9500, "goods": {"piel_artica": 2, "abrigo_polar": 1, "cemento": 2}},
+	],
+	"mina_montana": [
+		{"admin": 130, "level": 6, "coins": 4600, "goods": {"granito": 2, "pala": 2}},
+		{"admin": 280, "level": 10, "coins": 10500, "goods": {"cobre": 2, "campana_bronce": 1, "cemento": 2}},
+	],
+	"cantera_arenisca": [
+		{"admin": 140, "level": 6, "coins": 4800, "goods": {"arenisca": 2, "pala": 2}},
+		{"admin": 290, "level": 10, "coins": 11000, "goods": {"agave": 2, "vasija_adobe": 1, "ladrillos": 2}},
+	],
+	"salina_costa": [
+		{"admin": 150, "level": 6, "coins": 5200, "goods": {"coral_marino": 2, "escalera": 2}},
+		{"admin": 300, "level": 10, "coins": 12000, "goods": {"perla": 2, "tabla_surf": 1, "pintura": 2}},
+	],
+	"taller_esqui": [
+		{"admin": 160, "level": 7, "coins": 5600, "goods": {"abrigo_polar": 2, "textiles": 2}},
+		{"admin": 320, "level": 11, "coins": 12500, "goods": {"abrigo_polar": 3, "chocolate_caliente": 1, "sofa": 1}},
+	],
+	"chocolateria_nieve": [
+		{"admin": 160, "level": 7, "coins": 5800, "goods": {"chocolate_caliente": 2, "cacao": 2}},
+		{"admin": 320, "level": 11, "coins": 13000, "goods": {"chocolate_caliente": 3, "abrigo_polar": 1, "pastel": 1}},
+	],
+	"forja_alpina": [
+		{"admin": 170, "level": 7, "coins": 6200, "goods": {"campana_bronce": 2, "cobre": 2}},
+		{"admin": 340, "level": 11, "coins": 13500, "goods": {"campana_bronce": 3, "queso_curado": 1, "cemento": 2}},
+	],
+	"queseria_sierra": [
+		{"admin": 170, "level": 7, "coins": 6000, "goods": {"queso_curado": 2, "harina": 2}},
+		{"admin": 340, "level": 11, "coins": 13200, "goods": {"queso_curado": 3, "campana_bronce": 1, "mesa": 1}},
+	],
+	"alfareria_canon": [
+		{"admin": 180, "level": 7, "coins": 6400, "goods": {"vasija_adobe": 2, "arcilla": 2}},
+		{"admin": 350, "level": 11, "coins": 14000, "goods": {"vasija_adobe": 3, "elixir_agave": 1, "ceramica": 1}},
+	],
+	"destileria_agave": [
+		{"admin": 180, "level": 7, "coins": 6600, "goods": {"elixir_agave": 2, "agave": 2}},
+		{"admin": 350, "level": 11, "coins": 14500, "goods": {"elixir_agave": 3, "vasija_adobe": 1, "batido": 1}},
+	],
+	"astillero_playa": [
+		{"admin": 190, "level": 7, "coins": 6800, "goods": {"tabla_surf": 2, "madera": 3}},
+		{"admin": 360, "level": 11, "coins": 15000, "goods": {"tabla_surf": 3, "coctel_coco": 1, "pintura": 2}},
+	],
+	"chiringuito_playa": [
+		{"admin": 190, "level": 7, "coins": 7000, "goods": {"coctel_coco": 2, "perla": 2}},
+		{"admin": 360, "level": 11, "coins": 15500, "goods": {"coctel_coco": 3, "tabla_surf": 1, "menu_gourmet": 1}},
+	],
+	"altar_ancestral": [
+		{"admin": 240, "level": 9, "coins": 12000, "goods": {"jade_ancestral": 2, "ladrillos": 2}},
+		{"admin": 440, "level": 13, "coins": 24000, "goods": {"jade_ancestral": 4, "escultura": 2}},
+	],
+	"santuario_ambrosia": [
+		{"admin": 240, "level": 9, "coins": 12000, "goods": {"ambrosia": 2, "cemento": 2}},
+		{"admin": 440, "level": 13, "coins": 24000, "goods": {"ambrosia": 4, "menu_gourmet": 2}},
+	],
+	"cripta_almas": [
+		{"admin": 240, "level": 9, "coins": 12000, "goods": {"alma_espectral": 2, "pintura": 2}},
+		{"admin": 440, "level": 13, "coins": 24000, "goods": {"alma_espectral": 4, "cuadro": 2}},
+	],
+	"reactor_cuantico": [
+		{"admin": 240, "level": 9, "coins": 12000, "goods": {"chip_cuantico": 2, "silicio": 2}},
+		{"admin": 440, "level": 13, "coins": 24000, "goods": {"chip_cuantico": 4, "dron": 2}},
+	],
 }
 
 # --- Carreteras (5 niveles): simple (1+1), doble (2+2), bulevar verde (2+2), autovia urbana (3+3 aceras anchas), gran via tranvia ---
@@ -285,9 +553,9 @@ const HIGHWAY_CAP := 100000
 const KIND_LOAD := {"factory": 6, "shop": 3, "service": 1, "utility": 1, "park": 0, "hall": 0, "tourism_agency": 0, "special": 2, "transit": 0, "transit_hub": 1}
 
 # --- Zonas desbloqueables ---
-const ZONE_LEVELS := [0, 3, 5, 8, 11, 14, 18, 22, 26]
-const ZONE_POP := [0, 25, 70, 150, 280, 460, 700, 1000, 1400]
-const ZONE_COSTS := [0, 3000, 10000, 24000, 45000, 70000, 100000, 140000, 190000]
+const ZONE_LEVELS := [0, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25]
+const ZONE_POP := [0, 25, 65, 130, 230, 360, 520, 720, 950, 1200, 1500, 1850, 2250]
+const ZONE_COSTS := [0, 3000, 9000, 18000, 32000, 50000, 72000, 98000, 128000, 160000, 195000, 235000, 280000]
 
 # --- Impuestos (estilo Cities: Skylines) ---
 const TAX_LEVELS := [
@@ -403,6 +671,33 @@ var GOODS: Dictionary = {
 	"escultura": {"name": "Escultura", "color": Color("c9b38c"), "time": 130, "price": 136, "xp": 18, "need": {"arcilla": 2, "metal": 1}},
 	"cuadro": {"name": "Cuadro", "color": Color("e0708c"), "time": 150, "price": 158, "xp": 21, "need": {"pigmento": 2, "madera": 1, "textiles": 1}},
 	"ceramica": {"name": "Cerámica", "color": Color("52a8b8"), "time": 125, "price": 130, "xp": 17, "need": {"arcilla": 2, "pigmento": 1}},
+
+	# Bienes tematicos de islas medianas
+	"hielo_puro": {"name": "Hielo puro", "color": Color("a8e4f7"), "time": 50, "price": 18, "xp": 5, "need": {}},
+	"piel_artica": {"name": "Piel ártica", "color": Color("d8eef5"), "time": 70, "price": 24, "xp": 6, "need": {}},
+	"abrigo_polar": {"name": "Abrigo polar", "color": Color("4fa3d1"), "time": 80, "price": 88, "xp": 13, "need": {"piel_artica": 2, "textiles": 1}},
+	"chocolate_caliente": {"name": "Chocolate caliente", "color": Color("6e3f28"), "time": 75, "price": 82, "xp": 12, "need": {"hielo_puro": 1, "cacao": 2}},
+
+	"granito": {"name": "Granito", "color": Color("8e8880"), "time": 55, "price": 20, "xp": 5, "need": {}},
+	"cobre": {"name": "Cobre", "color": Color("c97343"), "time": 75, "price": 26, "xp": 6, "need": {}},
+	"campana_bronce": {"name": "Campana de bronce", "color": Color("d4a448"), "time": 85, "price": 92, "xp": 13, "need": {"cobre": 2, "metal": 1}},
+	"queso_curado": {"name": "Queso curado", "color": Color("e6c86e"), "time": 75, "price": 84, "xp": 12, "need": {"granito": 1, "harina": 1, "semillas": 1}},
+
+	"arenisca": {"name": "Arenisca", "color": Color("d98c5f"), "time": 55, "price": 20, "xp": 5, "need": {}},
+	"agave": {"name": "Agave", "color": Color("6da86b"), "time": 70, "price": 24, "xp": 6, "need": {}},
+	"vasija_adobe": {"name": "Vasija de adobe", "color": Color("b8613d"), "time": 80, "price": 88, "xp": 13, "need": {"arenisca": 2, "arcilla": 1}},
+	"elixir_agave": {"name": "Elixir de agave", "color": Color("89c464"), "time": 85, "price": 94, "xp": 14, "need": {"agave": 2, "semillas": 1}},
+
+	"coral_marino": {"name": "Coral marino", "color": Color("f07b6d"), "time": 50, "price": 18, "xp": 5, "need": {}},
+	"perla": {"name": "Perla", "color": Color("f2efe9"), "time": 80, "price": 28, "xp": 7, "need": {}},
+	"tabla_surf": {"name": "Tabla de surf", "color": Color("3ec4d6"), "time": 80, "price": 90, "xp": 13, "need": {"coral_marino": 1, "madera": 2}},
+	"coctel_coco": {"name": "Cóctel de coco", "color": Color("e8b95b"), "time": 85, "price": 96, "xp": 14, "need": {"perla": 1, "semillas": 2}},
+
+	# Bienes raros de islas especiales
+	"jade_ancestral": {"name": "Jade ancestral", "color": Color("4eb87a"), "time": 130, "price": 140, "xp": 20, "need": {}, "rare": true},
+	"ambrosia": {"name": "Ambrosía", "color": Color("f0cf65"), "time": 140, "price": 155, "xp": 22, "need": {}, "rare": true},
+	"alma_espectral": {"name": "Alma espectral", "color": Color("85b5d9"), "time": 140, "price": 155, "xp": 22, "need": {}, "rare": true},
+	"chip_cuantico": {"name": "Chip cuántico", "color": Color("47e0f0"), "time": 150, "price": 170, "xp": 24, "need": {}, "rare": true},
 }
 
 # --- Edificios --------------------------------------------------------------
@@ -426,6 +721,46 @@ var BUILDINGS: Dictionary = {
 		"name": "Vivienda Clásica", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
 		"cost": 300, "time": 20, "level": 2, "height": 34, "color": Color("d6b898"),
 		"desc": "Caserío colonial vasco (Lv.1-3). Paga el doble de impuestos (2x), pero aloja un tercio de población.",
+	},
+	"casa_nieve": {
+		"name": "Cabaña Glacial", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
+		"cost": 420, "time": 22, "level": 1, "height": 34, "color": Color("a8ddf0"), "biome": "nieve",
+		"desc": "Vivienda ártica de Glaciares Boreales (Lv.1-3). +25% impuestos y +1..3 pts de turismo.",
+	},
+	"casa_montana": {
+		"name": "Refugio Alpino", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
+		"cost": 450, "time": 22, "level": 1, "height": 36, "color": Color("b58a62"), "biome": "montana",
+		"desc": "Vivienda de Cordillera Alta (Lv.1-3). +25% impuestos y +1..3 pts de turismo.",
+	},
+	"casa_desierto": {
+		"name": "Casa de Adobe", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
+		"cost": 450, "time": 22, "level": 1, "height": 32, "color": Color("d97b56"), "biome": "desierto",
+		"desc": "Vivienda de Cañón Colorado (Lv.1-3). +25% impuestos y +1..3 pts de turismo.",
+	},
+	"casa_playa": {
+		"name": "Bungaló Costero", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
+		"cost": 460, "time": 22, "level": 1, "height": 32, "color": Color("f0cb6e"), "biome": "playa",
+		"desc": "Vivienda de Costa Dorada (Lv.1-3). +25% impuestos y +1..3 pts de turismo.",
+	},
+	"casa_indigena": {
+		"name": "Vivienda Ancestral", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
+		"cost": 850, "time": 30, "level": 1, "height": 38, "color": Color("d89b48"), "biome": "indigena",
+		"desc": "Residencia de Tierras Ancestrales (Lv.1-3). 5x impuestos, 2.5x utilidades y +4..14 turismo.",
+	},
+	"casa_griega": {
+		"name": "Villa Olímpica", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
+		"cost": 900, "time": 30, "level": 1, "height": 40, "color": Color("e6d49c"), "biome": "griego",
+		"desc": "Residencia de Olimpo Celestial (Lv.1-3). 5x impuestos, 2.5x utilidades y +4..14 turismo.",
+	},
+	"casa_fantasma": {
+		"name": "Mansión Espectral", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
+		"cost": 900, "time": 30, "level": 1, "height": 44, "color": Color("6f8fa8"), "biome": "fantasma",
+		"desc": "Residencia de Valle Espectral (Lv.1-3). 5x impuestos, 2.5x utilidades y +4..14 turismo.",
+	},
+	"casa_cyberpunk": {
+		"name": "Módulo Neón 2099", "cat": "residencial", "kind": "house", "size": Vector2i(1, 1),
+		"cost": 950, "time": 30, "level": 1, "height": 46, "color": Color("4cc9e0"), "biome": "cyberpunk",
+		"desc": "Residencia de Distrito Neón 2099 (Lv.1-3). 5x impuestos, 2.5x utilidades y +4..14 turismo.",
 	},
 	"oficina": {
 		"name": "Oficina", "cat": "residencial", "kind": "office", "size": Vector2i(1, 1),
@@ -492,6 +827,54 @@ var BUILDINGS: Dictionary = {
 		"pollution": {"r": 3.5, "s": 0.5},
 		"goods": ["arcilla", "pigmento"], "desc": "Produce arcilla y pigmentos para el estudio de arte.",
 	},
+	"extractor_hielo": {
+		"name": "Extractor Glacial", "cat": "industria", "kind": "factory", "size": Vector2i(2, 2),
+		"cost": 4500, "time": 60, "level": 1, "height": 46, "color": Color("7ed6f4"), "biome": "nieve",
+		"pollution": {"r": 3.5, "s": 0.6},
+		"goods": ["hielo_puro", "piel_artica"], "desc": "Extrae hielo puro y piel ártica en Glaciares Boreales.",
+	},
+	"mina_montana": {
+		"name": "Mina de Cordillera", "cat": "industria", "kind": "factory", "size": Vector2i(2, 2),
+		"cost": 5200, "time": 65, "level": 1, "height": 48, "color": Color("a67c52"), "biome": "montana",
+		"pollution": {"r": 4.0, "s": 0.8},
+		"goods": ["granito", "cobre"], "desc": "Extrae granito y cobre en Cordillera Alta.",
+	},
+	"cantera_arenisca": {
+		"name": "Cantera del Cañón", "cat": "industria", "kind": "factory", "size": Vector2i(2, 2),
+		"cost": 5500, "time": 65, "level": 1, "height": 46, "color": Color("d96443"), "biome": "desierto",
+		"pollution": {"r": 4.0, "s": 0.7},
+		"goods": ["arenisca", "agave"], "desc": "Extrae arenisca y agave en Cañón Colorado.",
+	},
+	"salina_costa": {
+		"name": "Extractora Costera", "cat": "industria", "kind": "factory", "size": Vector2i(2, 2),
+		"cost": 6200, "time": 70, "level": 1, "height": 46, "color": Color("f0cb5c"), "biome": "playa",
+		"pollution": {"r": 3.0, "s": 0.5},
+		"goods": ["coral_marino", "perla"], "desc": "Recolecta coral marino y perlas en Costa Dorada.",
+	},
+	"altar_ancestral": {
+		"name": "Taller de Jade", "cat": "industria", "kind": "factory", "size": Vector2i(2, 2),
+		"cost": 12000, "time": 90, "level": 1, "height": 54, "color": Color("4eb87a"), "biome": "indigena",
+		"rare_industry": true, "pollution": {"r": 2.5, "s": 0.3},
+		"goods": ["jade_ancestral"], "desc": "Industria rara de Tierras Ancestrales: produce Jade ancestral.",
+	},
+	"santuario_ambrosia": {
+		"name": "Santuario de Ambrosía", "cat": "industria", "kind": "factory", "size": Vector2i(2, 2),
+		"cost": 12000, "time": 90, "level": 1, "height": 56, "color": Color("e6d49c"), "biome": "griego",
+		"rare_industry": true, "pollution": {"r": 2.5, "s": 0.3},
+		"goods": ["ambrosia"], "desc": "Industria rara de Olimpo Celestial: produce Ambrosía.",
+	},
+	"cripta_almas": {
+		"name": "Cripta Espectral", "cat": "industria", "kind": "factory", "size": Vector2i(2, 2),
+		"cost": 12000, "time": 90, "level": 1, "height": 58, "color": Color("6f8fa8"), "biome": "fantasma",
+		"rare_industry": true, "pollution": {"r": 3.5, "s": 0.6},
+		"goods": ["alma_espectral"], "desc": "Industria rara de Valle Espectral: produce Alma espectral.",
+	},
+	"reactor_cuantico": {
+		"name": "Reactor Cuántico", "cat": "industria", "kind": "factory", "size": Vector2i(2, 2),
+		"cost": 12000, "time": 90, "level": 1, "height": 62, "color": Color("4cc9e0"), "biome": "cyberpunk",
+		"rare_industry": true, "pollution": {"r": 3.5, "s": 0.5},
+		"goods": ["chip_cuantico"], "desc": "Industria rara de Distrito Neón 2099: produce Chip cuántico.",
+	},
 
 	# --- Comercio (8 comercios: 2x2 -> 3x3 -> 4x4, producen en cola) ---
 	"tienda_ferreteria": {
@@ -533,6 +916,46 @@ var BUILDINGS: Dictionary = {
 		"name": "Estudio de arte", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
 		"cost": 34000, "time": 120, "level": 11, "height": 58, "color": Color("c76f96"),
 		"goods": ["escultura", "cuadro", "ceramica"], "desc": "Esculturas, cuadros y cerámica.",
+	},
+	"taller_esqui": {
+		"name": "Taller Polar", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
+		"cost": 5500, "time": 60, "level": 1, "height": 54, "color": Color("5fb8de"), "biome": "nieve",
+		"goods": ["abrigo_polar"], "desc": "Confecciona Abrigo polar para Glaciares Boreales.",
+	},
+	"chocolateria_nieve": {
+		"name": "Chocolatería Alpina", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
+		"cost": 5800, "time": 60, "level": 1, "height": 54, "color": Color("8c583a"), "biome": "nieve",
+		"goods": ["chocolate_caliente"], "desc": "Prepara Chocolate caliente para Glaciares Boreales.",
+	},
+	"forja_alpina": {
+		"name": "Forja de Bronce", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
+		"cost": 6200, "time": 65, "level": 1, "height": 56, "color": Color("c98a4b"), "biome": "montana",
+		"goods": ["campana_bronce"], "desc": "Forja Campana de bronce en Cordillera Alta.",
+	},
+	"queseria_sierra": {
+		"name": "Quesería de la Sierra", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
+		"cost": 6000, "time": 65, "level": 1, "height": 54, "color": Color("e0c268"), "biome": "montana",
+		"goods": ["queso_curado"], "desc": "Elabora Queso curado en Cordillera Alta.",
+	},
+	"alfareria_canon": {
+		"name": "Alfarería del Cañón", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
+		"cost": 6400, "time": 65, "level": 1, "height": 54, "color": Color("c96a44"), "biome": "desierto",
+		"goods": ["vasija_adobe"], "desc": "Moldea Vasija de adobe en Cañón Colorado.",
+	},
+	"destileria_agave": {
+		"name": "Destilería de Agave", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
+		"cost": 6800, "time": 70, "level": 1, "height": 56, "color": Color("7db55e"), "biome": "desierto",
+		"goods": ["elixir_agave"], "desc": "Destila Elixir de agave en Cañón Colorado.",
+	},
+	"astillero_playa": {
+		"name": "Taller de Surf", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
+		"cost": 7000, "time": 70, "level": 1, "height": 54, "color": Color("42bdd4"), "biome": "playa",
+		"goods": ["tabla_surf"], "desc": "Fabrica Tabla de surf en Costa Dorada.",
+	},
+	"chiringuito_playa": {
+		"name": "Chiringuito Tropical", "cat": "comercio", "kind": "shop", "size": Vector2i(2, 2),
+		"cost": 7400, "time": 75, "level": 1, "height": 54, "color": Color("ebae4f"), "biome": "playa",
+		"goods": ["coctel_coco"], "desc": "Prepara Cóctel de coco en Costa Dorada.",
 	},
 
 	# --- Servicios (requieren Oficinas Administrativas para operar al 100%) ---
@@ -729,6 +1152,54 @@ var BUILDINGS: Dictionary = {
 		"boost": 0.40, "capacity": 800, "tourism": 65, "tech_req": 16,
 		"desc": "Parque de atracciones acuáticas (3x3, req. 16 pts Telecom): +40% felicidad/impuestos (800 hab.) y +65 pts de turismo.",
 	},
+	"plaza_hielo": {
+		"name": "Plaza de Hielo", "cat": "parques", "kind": "park", "size": Vector2i(2, 2),
+		"cost": 3000, "time": 30, "level": 1, "height": 22, "color": Color("8ee0f7"), "biome": "nieve",
+		"boost": 0.14, "capacity": 180, "radius": 4, "green": 0.35, "tourism": 10, "tech_req": 4,
+		"desc": "Ocio de Glaciares Boreales (2x2, req. 4 pts Telecom): +14% felicidad (180 hab.), limpia aire y +10 turismo.",
+	},
+	"mirador_montana": {
+		"name": "Mirador Alpino", "cat": "parques", "kind": "park", "size": Vector2i(2, 2),
+		"cost": 3400, "time": 35, "level": 1, "height": 24, "color": Color("b38b62"), "biome": "montana",
+		"boost": 0.15, "capacity": 190, "radius": 4, "green": 0.35, "tourism": 10, "tech_req": 4,
+		"desc": "Ocio de Cordillera Alta (2x2, req. 4 pts Telecom): +15% felicidad (190 hab.), limpia aire y +10 turismo.",
+	},
+	"oasis_desierto": {
+		"name": "Oasis del Cañón", "cat": "parques", "kind": "park", "size": Vector2i(2, 2),
+		"cost": 3600, "time": 35, "level": 1, "height": 22, "color": Color("68b86a"), "biome": "desierto",
+		"boost": 0.16, "capacity": 200, "radius": 4, "green": 0.35, "tourism": 10, "tech_req": 4,
+		"desc": "Ocio de Cañón Colorado (2x2, req. 4 pts Telecom): +16% felicidad (200 hab.), limpia aire y +10 turismo.",
+	},
+	"paseo_playa": {
+		"name": "Paseo Marítimo", "cat": "parques", "kind": "park", "size": Vector2i(2, 2),
+		"cost": 3800, "time": 35, "level": 1, "height": 20, "color": Color("f0cb5c"), "biome": "playa",
+		"boost": 0.16, "capacity": 210, "radius": 4, "green": 0.35, "tourism": 10, "tech_req": 4,
+		"desc": "Ocio de Costa Dorada (2x2, req. 4 pts Telecom): +16% felicidad (210 hab.), limpia aire y +10 turismo.",
+	},
+	"plaza_totem": {
+		"name": "Plaza del Tótem", "cat": "parques", "kind": "park", "size": Vector2i(2, 2),
+		"cost": 5200, "time": 45, "level": 1, "height": 36, "color": Color("d89b48"), "biome": "indigena",
+		"boost": 0.20, "capacity": 240, "radius": 4, "green": 0.35, "tourism": 18, "tech_req": 4,
+		"desc": "Ocio de Tierras Ancestrales (2x2, req. 4 pts Telecom): +20% felicidad (240 hab.), limpia aire y +18 turismo.",
+	},
+	"agora_griega": {
+		"name": "Ágora Olímpica", "cat": "parques", "kind": "park", "size": Vector2i(2, 2),
+		"cost": 5500, "time": 45, "level": 1, "height": 34, "color": Color("e6d49c"), "biome": "griego",
+		"boost": 0.20, "capacity": 250, "radius": 4, "green": 0.35, "tourism": 18, "tech_req": 4,
+		"desc": "Ocio de Olimpo Celestial (2x2, req. 4 pts Telecom): +20% felicidad (250 hab.), limpia aire y +18 turismo.",
+	},
+	"jardin_espectral": {
+		"name": "Jardín Espectral", "cat": "parques", "kind": "park", "size": Vector2i(2, 2),
+		"cost": 5600, "time": 45, "level": 1, "height": 34, "color": Color("6f8fa8"), "biome": "fantasma",
+		"boost": 0.21, "capacity": 250, "radius": 4, "green": 0.35, "tourism": 18, "tech_req": 4,
+		"desc": "Ocio de Valle Espectral (2x2, req. 4 pts Telecom): +21% felicidad (250 hab.), limpia aire y +18 turismo.",
+	},
+	"plaza_holo": {
+		"name": "Plaza Holográfica", "cat": "parques", "kind": "park", "size": Vector2i(2, 2),
+		"cost": 6000, "time": 50, "level": 1, "height": 42, "color": Color("4cc9e0"), "biome": "cyberpunk",
+		"boost": 0.22, "capacity": 260, "radius": 4, "green": 0.35, "tourism": 18, "tech_req": 4,
+		"desc": "Ocio de Distrito Neón 2099 (2x2, req. 4 pts Telecom): +22% felicidad (260 hab.), limpia aire y +18 turismo.",
+	},
 
 	# --- Educacion (funciona en radio como ocio local y sube la felicidad) ---
 	"biblioteca": {
@@ -756,7 +1227,7 @@ var BUILDINGS: Dictionary = {
 		"desc": "Formación alta (2x2, req. 12 pts Telecom): +18% felicidad y +25% impuestos a 8 casillas.",
 	},
 
-	# --- Transporte (centrales habilitan paradas 1x1; bus -20%, metro -50%, no acumulable) ---
+	# --- Transporte (centrales habilitan paradas; bus -20%, tren -45%, metro -50%, no acumulable; puerto y aeropuerto) ---
 	"central_bus": {
 		"name": "Central de autobuses", "cat": "transporte", "kind": "transit_hub", "size": Vector2i(2, 2),
 		"cost": 3500, "time": 60, "level": 5, "height": 34, "color": Color("3f8fd0"),
@@ -768,6 +1239,24 @@ var BUILDINGS: Dictionary = {
 		"cost": 1200, "time": 20, "level": 5, "height": 24, "color": Color("58a8e8"),
 		"transit_type": "bus", "radius": 6, "transit": 0.20, "tech_req": 2,
 		"desc": "Parada (1x1, req. 2 pts Telecom): reduce un 20% el tráfico de casas en 6 casillas. No acumulable.",
+	},
+	"estacion_central_tren": {
+		"name": "Estación central de tren", "cat": "transporte", "kind": "transit_hub", "transit_type": "tren", "size": Vector2i(6, 4),
+		"cost": 14000, "time": 90, "level": 7, "height": 58, "color": Color("8e4b3a"), "unique": true,
+		"tourism": 22, "boost": 0.12, "capacity": 320, "tech_req": 10,
+		"desc": "Gran terminal ferroviaria (6x4, req. 10 Telecom): habilita estaciones de tren, genera +22 turismo (+12% hasta 320 hab.) y conecta la vía férrea con tus carreteras.",
+	},
+	"estacion_tren_2x3": {
+		"name": "Estación de tren (2x3)", "cat": "transporte", "kind": "transit", "transit_type": "tren", "size": Vector2i(2, 3),
+		"cost": 3600, "time": 35, "level": 7, "height": 34, "color": Color("a65b46"),
+		"radius": 10, "transit": 0.45, "tourism": 6, "tech_req": 4,
+		"desc": "Parada ferroviaria (2x3, req. 4 Telecom): -45% tráfico en 10 casillas, +6 turismo y llegada de ciudadanos desde la vía.",
+	},
+	"estacion_tren_3x2": {
+		"name": "Estación de tren (3x2)", "cat": "transporte", "kind": "transit", "transit_type": "tren", "size": Vector2i(3, 2),
+		"cost": 3600, "time": 35, "level": 7, "height": 34, "color": Color("a65b46"),
+		"radius": 10, "transit": 0.45, "tourism": 6, "tech_req": 4,
+		"desc": "Parada ferroviaria horizontal (3x2, req. 4 Telecom): -45% tráfico en 10 casillas, +6 turismo y llegada de ciudadanos desde la vía.",
 	},
 	"metro": {
 		"name": "Estación central de metro", "cat": "transporte", "kind": "transit_hub", "size": Vector2i(2, 2),
@@ -781,12 +1270,119 @@ var BUILDINGS: Dictionary = {
 		"transit_type": "metro", "radius": 8, "transit": 0.50, "tech_req": 4,
 		"desc": "Boca de metro (1x1, req. 4 pts Telecom): reduce un 50% el tráfico en 8 casillas. Prevalece sobre el bus.",
 	},
+	"puerto": {
+		"name": "Puerto marítimo", "cat": "transporte", "kind": "special", "size": Vector2i(4, 6),
+		"cost": 32000, "time": 140, "level": 11, "height": 64, "color": Color("2d7ea6"), "unique": true,
+		"biome": "playa", "coastal_east": true, "tourism": 48, "boost": 0.16, "capacity": 550, "tech_req": 14,
+		"desc": "Puerto comercial y turístico (4x6, solo pegado al mar de Playa): +48 turismo y +16% ingresos hasta 550 hab.",
+	},
+	"aeropuerto": {
+		"name": "Aeropuerto internacional", "cat": "transporte", "kind": "special", "size": Vector2i(8, 6),
+		"cost": 65000, "time": 180, "level": 14, "height": 72, "color": Color("547594"), "unique": true,
+		"tourism": 85, "boost": 0.24, "capacity": 900, "tech_req": 20, "pollution": {"r": 5.5, "s": 0.6},
+		"desc": "Aeropuerto (8x6, req. 20 Telecom): gran flujo de turistas (+85 turismo, +24% hasta 900 hab.).",
+	},
 }
 
 var SERVICE_NAMES: Dictionary = {"policia": "Policía", "bomberos": "Bomberos", "salud": "Salud"}
 var SERVICE_COLORS: Dictionary = {
 	"policia": Color("5b78b5"), "bomberos": Color("c0473f"), "salud": Color("3fae7a"),
 }
+
+# --- Guías escritas de mecánicas y desbloqueos -------------------------------
+const MECHANIC_GUIDES := [
+	{
+		"id": "carreteras_trafico",
+		"unlock_level": 1,
+		"title": "Carreteras y tráfico",
+		"summary": "Conecta tu ciudad desde la autopista, controla la congestión y amplía tus vías.",
+		"body": "• Traza carreteras conectadas desde la autopista sur del Desierto para que los edificios funcionen.\n• Las vías tienen 5 niveles: Simple (1+1), Doble (2+2, Nv.3), Bulevar verde (2+2, Nv.6), Autovía urbana (3+3, Nv.9) y Gran Vía con tranvía (3+3, Nv.12).\n• Cada casa, fábrica o comercio envía tráfico hacia la salida: si el flujo supera la capacidad de la calle, aparece congestión y baja la felicidad.\n• Puedes aliviar atascos mejorando el nivel de las calles, abriendo rutas alternativas o demoliendo carreteras interiores mal situadas.",
+	},
+	{
+		"id": "viviendas_evolucion",
+		"unlock_level": 1,
+		"title": "Viviendas y evolución",
+		"summary": "Construye casas junto a calles conectadas, cobra impuestos y mejóralas con bienes.",
+		"body": "• Coloca viviendas junto a carreteras conectadas para que lleguen ciudadanos y paguen impuestos periódicos (cóbralos con un toque sobre las burbujas).\n• Mejora las casas entregando bienes de tus fábricas y comercios: cada nivel aumenta su población y los impuestos que generan.\n• Para evolucionar a niveles altos, las casas exigen utilidades, servicios de emergencia, aire limpio, carreteras mejores u ocio.\n• Mantén la felicidad alta evitando la contaminación industrial y cubriendo todas las necesidades del barrio.",
+	},
+	{
+		"id": "produccion",
+		"unlock_level": 2,
+		"title": "Industrias, comercios y almacén",
+		"summary": "Produce materias primas, fabrica bienes en cola, mejora edificios y amplía tu almacén.",
+		"body": "• Las fábricas producen materias primas en paralelo y contaminan alrededor: sitúalas lejos de las viviendas.\n• Los comercios elaboran bienes refinados en una cola de producción usando las materias primas del almacén.\n• Puedes ampliar ranuras de producción con Diamantes y mejorar fábricas y comercios a Nv.2 (3x3, 5 ranuras base y -20% tiempo) y Nv.3 (4x4, 8 ranuras base y -50% tiempo) si tienes espacio libre y Capacidad Administrativa.\n• Vigila la capacidad de tu Almacén y amplíala con Cámara, Candado y Viga de acero.",
+	},
+	{
+		"id": "servicios_emergencias",
+		"unlock_level": 3,
+		"title": "Servicios básicos y emergencias",
+		"summary": "Cubre energía, agua, alcantarillado y residuos, y protege a tu población de incidentes.",
+		"body": "• Las utilidades (Energía, Agua, Alcantarillado y Residuos) funcionan por capacidad total de población; las más contaminantes conviene alejarlas de las casas.\n• Policía (Nv.2), Bomberos (Nv.3) y Salud (Nv.4) cubren un cupo máximo de habitantes en toda la ciudad y requieren puntos de Oficina Administrativa para rendir al 100%.\n• Cuando estalle un incendio o delito, toca el icono sobre el edificio afectado para resolverlo al instante y ganar posibles materiales de expansión.",
+	},
+	{
+		"id": "oficinas_gobierno",
+		"unlock_level": 4,
+		"title": "Oficinas administrativas e impuestos",
+		"summary": "Gestiona capacidades administrativas, ajusta impuestos y alcanza hitos de ciudad.",
+		"body": "• Hay tres tipos de oficina: Oficina Administrativa (Admin. Serv. para Policía/Bomberos/Salud), Oficina estándar (Cap. Admin. para mejorar industrias y comercios) y Oficina Futurista (puntos Telecom).\n• Al subirlas de nivel multiplican sus puntos de capacidad y los impuestos que recaudan.\n• Desde el Ayuntamiento y el panel de Gobierno puedes ajustar el tipo impositivo (6% a 14%, equilibrando ingresos y felicidad) y reclamar hitos de población con monedas, Diamantes y materiales.",
+	},
+	{
+		"id": "transporte_telecom",
+		"unlock_level": 5,
+		"title": "Autobuses y Telecomunicaciones",
+		"summary": "Despliega líneas de bus para reducir tráfico y suministra red Telecom.",
+		"body": "• Construir la Central de autobuses (2x2) desbloquea las Paradas de autobús (1x1) por todo el mapa.\n• Cada parada reduce un 20% el tráfico de las viviendas en un radio de 6 casillas (no se acumula entre paradas; siempre prevalece el transporte más potente).\n• Las Oficinas Futuristas generan puntos Telecom indispensables para que funcionen al 100% el transporte público, el ocio, la educación y los edificios turísticos.",
+	},
+	{
+		"id": "turismo_ocio",
+		"unlock_level": 6,
+		"title": "Turismo y Ocio",
+		"summary": "Impulsa barrios y ciudad con ocio, sube tu Nivel de Turismo y gana Diamantes.",
+		"body": "• Los parques locales (1x1) aumentan felicidad e impuestos en su radio (y limpian el aire); los complejos globales (2x2 y 3x3) benefician hasta una capacidad de habitantes.\n• ¿Cómo funciona el Turismo? Monumentos, hoteles, viviendas turísticas, islas especiales, estaciones de tren, Puerto y Aeropuerto acumulan Puntos de Turismo.\n• Al sumar puntos sube tu Nivel de Turismo, potenciando el atractivo global y aumentando los Diamantes diarios que entrega la Agencia de Turismo.",
+	},
+	{
+		"id": "tren_vias",
+		"unlock_level": 7,
+		"title": "Vías de tren, cruces y estaciones",
+		"summary": "Tiende vías desde la línea exterior del Desierto, cruza calles y conecta estaciones.",
+		"body": "• Dibuja vías férreas partiendo de la línea ferroviaria exterior del Desierto.\n• Las vías pueden cruzar carreteras y autopistas en la misma casilla creando pasos a nivel grises (cruces), manteniendo intacta la mejora de la carretera.\n• Construye la Estación central de tren (6x4) para habilitar paradas de tren (2x3 y 3x2): reducen un 45% el tráfico en 10 casillas, suman turismo y traen ciudadanos por ferrocarril conectando carreteras cercanas.",
+	},
+	{
+		"id": "politicas_mercado",
+		"unlock_level": 8,
+		"title": "Políticas municipales y Mercado Global",
+		"summary": "Activa ordenanzas para toda la ciudad y comercia bienes y materiales.",
+		"body": "• Las Políticas municipales aplican bonificaciones globales (menos incendios, delitos o contaminación, ahorro de agua, reciclaje, fomento industrial o transporte gratis) a cambio de un pequeño % de mantenimiento sobre los impuestos.\n• En el Mercado Global puedes comprar bienes y materiales de expansión de otros alcaldes cuando renuevan ofertas, o vender tus excedentes en tu depósito para conseguir monedas rápidas.",
+	},
+	{
+		"id": "metro_educacion",
+		"unlock_level": 10,
+		"title": "Metro y Educación superior",
+		"summary": "Reduce el tráfico a la mitad con el metro y eleva el bienestar con la Universidad.",
+		"body": "• La Estación central de metro (2x2) habilita Paradas de metro (1x1) en cualquier zona desbloqueada.\n• Cada boca de metro reduce un 50% el tráfico en 8 casillas y prevalece sobre el bus y el tren, ocupando apenas 1 casilla.\n• La Educación (Biblioteca, Escuela, Colegio y Universidad) aumenta la felicidad y los impuestos de las viviendas cercanas; la Universidad aporta +18% felicidad y +25% impuestos en 8 casillas.",
+	},
+	{
+		"id": "puerto",
+		"unlock_level": 11,
+		"title": "Puerto marítimo (Playa)",
+		"summary": "Conecta Costa Dorada por mar para multiplicar el turismo y los ingresos.",
+		"body": "• Desbloquea la costa este de Costa Dorada (bioma Playa) para poder construir el Puerto marítimo (4x6).\n• Debe colocarse pegado al océano en el borde este del mapa (Playa) y requiere 14 puntos Telecom.\n• Aporta +48 puntos de turismo y un +16% de bonificación global de ingresos hasta 550 habitantes.",
+	},
+	{
+		"id": "aeropuerto",
+		"unlock_level": 14,
+		"title": "Aeropuerto internacional",
+		"summary": "La gran puerta aérea de la metrópolis con turismo masivo y alcance global.",
+		"body": "• El Aeropuerto internacional (8x6, requiere 20 puntos Telecom) es la mayor infraestructura aérea de Ciudad Viva.\n• Genera +85 puntos de turismo y un +24% de bonificación global hasta 900 habitantes.\n• Emite contaminación moderada en un radio de 5,5 casillas, por lo que conviene ubicarlo algo separado de los barrios residenciales.",
+	},
+	{
+		"id": "islas_biomas",
+		"unlock_level": 0,
+		"title": "Islas temáticas e Islas especiales",
+		"summary": "Expande tu archipiélago por puentes hacia biomas medios y distritos especiales.",
+		"body": "• Desde 250 hab. puedes abrir las 4 islas medias (Glaciares Boreales, Cordillera Alta, Cañón Colorado y Costa Dorada) con casas temáticas (+25% impuestos y turismo), industrias y comercios propios.\n• Desde 1.300 hab. puedes desbloquear las 4 islas especiales (Tierras Ancestrales, Olimpo Celestial, Valle Espectral y Distrito Neón 2099) con Diamantes tras abrir sus dos islas medias adyacentes.\n• Las islas especiales rinden 5x impuestos (consumen 2,5x utilidades), suman +8 de turismo insular y albergan industrias raras; al conectar zonas entre islas se tienden puentes de carretera y de tren.",
+	},
+]
 
 
 # --- Consultas --------------------------------------------------------------
@@ -808,22 +1404,45 @@ func is_global_leisure(type: String) -> bool:
 	return d.has("boost") and d.has("capacity")
 
 
+func biome_unlock_tier(b_id: String) -> int:
+	if b_id == "" or b_id == "centro":
+		return 0
+	if is_medium_biome(b_id):
+		return 1
+	if is_special_biome(b_id):
+		return 2
+	return 0
+
+
 func buildings_in_category(cat: String) -> Array:
 	var out: Array = []
 	for id in BUILDINGS:
 		var b: Dictionary = BUILDINGS[id]
 		if b["cat"] == cat and b.get("buildable", true):
 			out.append(id)
-	out.sort_custom(_sort_by_level_cost)
+	if cat != "transporte":
+		out.sort_custom(_sort_by_level_cost)
 	return out
 
 
 func _sort_by_level_cost(a: String, c: String) -> bool:
-	var la: int = BUILDINGS[a]["level"]
-	var lc: int = BUILDINGS[c]["level"]
+	var ta: int = biome_unlock_tier(String(BUILDINGS[a].get("biome", "")))
+	var tc: int = biome_unlock_tier(String(BUILDINGS[c].get("biome", "")))
+	if ta != tc:
+		return ta < tc
+	var la: int = int(BUILDINGS[a]["level"])
+	var lc: int = int(BUILDINGS[c]["level"])
 	if la != lc:
 		return la < lc
 	return int(BUILDINGS[a]["cost"]) < int(BUILDINGS[c]["cost"])
+
+
+func guides_for_level(lv: int) -> Array:
+	var out: Array = []
+	for g in MECHANIC_GUIDES:
+		if int(g["unlock_level"]) == lv:
+			out.append(g)
+	return out
 
 
 func producer_of(good_id: String) -> String:
@@ -835,11 +1454,16 @@ func producer_of(good_id: String) -> String:
 
 
 func goods_available(player_level: int) -> Array:
+	var gs: Node = get_node_or_null("/root/GameState")
 	var out: Array = []
 	for g in GOODS:
 		var producer: String = producer_of(g)
-		if producer != "" and int(BUILDINGS[producer]["level"]) <= player_level:
-			out.append(g)
+		if producer == "" or int(BUILDINGS[producer]["level"]) > player_level:
+			continue
+		var b_req: String = String(BUILDINGS[producer].get("biome", ""))
+		if b_req != "" and (gs == null or not bool(gs.call("is_biome_unlocked", b_req))):
+			continue
+		out.append(g)
 	return out
 
 
@@ -894,6 +1518,8 @@ func random_house_variant(level: int) -> Vector2i:
 
 
 func random_house_variant_for(type: String, level: int) -> Vector2i:
+	if BUILDINGS.has(type) and BUILDINGS[type].has("biome"):
+		return Vector2i(1 + randi() % 4, 1)
 	if SPECIAL_HOUSE_LEVELS.has(type):
 		var idx: int = clampi(level, 1, NEW_HOUSE_DESIGNS.size()) - 1
 		return Vector2i(1 + randi() % int(NEW_HOUSE_DESIGNS[idx]), 1 + randi() % int(NEW_HOUSE_COLORS[idx]))
@@ -934,6 +1560,39 @@ func random_office_variant_for(type: String, level: int) -> Vector2i:
 		var idx: int = clampi(level, 1, SPECIAL_OFFICE_DESIGNS.size()) - 1
 		return Vector2i(1 + randi() % int(SPECIAL_OFFICE_DESIGNS[idx]), 1 + randi() % int(SPECIAL_OFFICE_COLORS[idx]))
 	return random_office_variant(level)
+
+
+## Devuelve todas las variantes (design, color) validas para una vivienda u oficina en nivel 'lv'.
+func all_variants_for(type: String, lv: int) -> Array:
+	var out: Array = []
+	var kind: String = String(BUILDINGS.get(type, {}).get("kind", ""))
+	var designs: int = 0
+	var colors: int = 0
+	if kind == "house":
+		if BUILDINGS[type].has("biome"):
+			designs = 4
+			colors = 1
+		elif SPECIAL_HOUSE_LEVELS.has(type):
+			var idx: int = clampi(lv, 1, NEW_HOUSE_DESIGNS.size()) - 1
+			designs = int(NEW_HOUSE_DESIGNS[idx])
+			colors = int(NEW_HOUSE_COLORS[idx])
+		else:
+			var idx: int = clampi(lv, 1, HOUSE_DESIGNS.size()) - 1
+			designs = int(HOUSE_DESIGNS[idx])
+			colors = int(HOUSE_COLORS[idx])
+	elif kind == "office":
+		if SPECIAL_OFFICE_LEVELS.has(type):
+			var idx: int = clampi(lv, 1, SPECIAL_OFFICE_DESIGNS.size()) - 1
+			designs = int(SPECIAL_OFFICE_DESIGNS[idx])
+			colors = int(SPECIAL_OFFICE_COLORS[idx])
+		else:
+			var idx: int = clampi(lv, 1, OFFICE_DESIGNS.size()) - 1
+			designs = int(OFFICE_DESIGNS[idx])
+			colors = int(OFFICE_COLORS[idx])
+	for d in range(1, designs + 1):
+		for c in range(1, colors + 1):
+			out.append(Vector2i(d, c))
+	return out
 
 
 func prod_upgrade_data(type: String, cur_level: int) -> Dictionary:
@@ -1002,6 +1661,7 @@ const PASS_SUB_EXTRA_SLOTS := 1          # +1 ranura extra en industria/comercio
 
 const PASS_POINTS := {
 	"good": 2,
+	"collect": 2,
 	"order": 15,
 	"house": 20,
 	"office": 25,
@@ -1075,6 +1735,113 @@ func zone_of(c: Vector2i) -> Vector2i:
 	return Vector2i(floori(float(c.x) / ZONE_SIZE), floori(float(c.y) / ZONE_SIZE))
 
 
+func zone_biome(z: Vector2i) -> String:
+	if z.x < 0 or z.y < 0 or z.x >= ZONES or z.y >= ZONES:
+		return ""
+	if z.x == 2 or z.x == 8 or z.y == 2 or z.y == 8:
+		return ""
+	var bx: int = 0 if z.x < 2 else (1 if z.x < 8 else 2)
+	var by: int = 0 if z.y < 2 else (1 if z.y < 8 else 2)
+	if bx == 1 and by == 1:
+		return "centro"
+	if bx == 1 and by == 0:
+		return "nieve"
+	if bx == 0 and by == 1:
+		return "montana"
+	if bx == 1 and by == 2:
+		return "desierto"
+	if bx == 2 and by == 1:
+		return "playa"
+	if bx == 0 and by == 0:
+		return "indigena"
+	if bx == 2 and by == 0:
+		return "griego"
+	if bx == 0 and by == 2:
+		return "fantasma"
+	return "cyberpunk"
+
+
+func is_valid_zone(z: Vector2i) -> bool:
+	return zone_biome(z) != ""
+
+
+func is_medium_biome(b_id: String) -> bool:
+	return MEDIUM_BIOMES.has(b_id)
+
+
+func is_special_biome(b_id: String) -> bool:
+	return SPECIAL_BIOMES.has(b_id)
+
+
+func special_biome_reqs(b_id: String) -> Array:
+	return SPECIAL_BIOME_REQS.get(b_id, [])
+
+
+func cross_gap_neighbors(z: Vector2i) -> Array:
+	var out: Array = []
+	for link in BRIDGE_LINKS:
+		if link["za"] == z and not out.has(link["zb"]):
+			out.append(link["zb"])
+		elif link["zb"] == z and not out.has(link["za"]):
+			out.append(link["za"])
+	for link in RAIL_BRIDGE_LINKS:
+		if link["za"] == z and not out.has(link["zb"]):
+			out.append(link["zb"])
+		elif link["zb"] == z and not out.has(link["za"]):
+			out.append(link["za"])
+	return out
+
+
+func bridge_cells_of(link: Dictionary) -> Array:
+	var out: Array = []
+	var fx: int = int(link["fixed"])
+	for t in range(int(link["from"]), int(link["to"]) + 1):
+		if String(link["axis"]) == "x":
+			out.append(Vector2i(t, fx))
+		else:
+			out.append(Vector2i(fx, t))
+	return out
+
+
+func is_bridge_cell(c: Vector2i) -> bool:
+	for link in BRIDGE_LINKS:
+		var fx: int = int(link["fixed"])
+		if String(link["axis"]) == "x":
+			if c.y == fx and c.x >= int(link["from"]) and c.x <= int(link["to"]):
+				return true
+		else:
+			if c.x == fx and c.y >= int(link["from"]) and c.y <= int(link["to"]):
+				return true
+	return false
+
+
+func rail_bridge_cells_of(link: Dictionary) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var fx: int = int(link["fixed"])
+	for t in range(int(link["from"]), int(link["to"]) + 1):
+		if String(link["axis"]) == "x":
+			out.append(Vector2i(t, fx))
+		else:
+			out.append(Vector2i(fx, t))
+	return out
+
+
+func is_rail_bridge_cell(c: Vector2i) -> bool:
+	for link in RAIL_BRIDGE_LINKS:
+		var fx: int = int(link["fixed"])
+		if String(link["axis"]) == "x":
+			if c.y == fx and c.x >= int(link["from"]) and c.x <= int(link["to"]):
+				return true
+		else:
+			if c.x == fx and c.y >= int(link["from"]) and c.y <= int(link["to"]):
+				return true
+	return false
+
+
+func is_gap_cell(c: Vector2i) -> bool:
+	return in_bounds(c) and not is_valid_zone(zone_of(c))
+
+
 func zone_dist(z: Vector2i) -> int:
 	return absi(z.x - START_ZONE.x) + absi(z.y - START_ZONE.y)
 
@@ -1108,4 +1875,16 @@ func road_level_data(lv: int) -> Dictionary:
 
 
 func is_highway(c: Vector2i) -> bool:
-	return c.x == ENTRY.x and c.y >= MAP_H and c.y < MAP_H + HIGHWAY_LEN
+	return c.x == ENTRY.x and c.y > ENTRY.y and c.y < MAP_H + HIGHWAY_LEN
+
+
+func is_rail_highway(c: Vector2i) -> bool:
+	return c.x == RAIL_ENTRY.x and c.y > RAIL_ENTRY.y and c.y < MAP_H + HIGHWAY_LEN
+
+
+func is_protected_rail(c: Vector2i) -> bool:
+	return is_rail_bridge_cell(c)
+
+
+func is_protected_road(c: Vector2i) -> bool:
+	return is_bridge_cell(c)

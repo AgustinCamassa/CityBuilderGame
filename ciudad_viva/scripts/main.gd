@@ -21,6 +21,7 @@ func _ready() -> void:
 	hud.name = "Hud"
 	add_child(hud)
 	hud.setup(city_map)
+	AudioManager.attach_map(city_map)
 
 
 func _notification(what: int) -> void:

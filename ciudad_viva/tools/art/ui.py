@@ -313,8 +313,79 @@ def icon_level(n=128):
     return finish(c, n)
 
 
+def icon_rail(n=128):
+    """Icono 2D de ferrocarril: traviesas, rieles en perspectiva y frontal de locomotora."""
+    c = _canvas(n)
+    # Traviesas inferiores en perspectiva
+    ties = _mask(n, lambda d, s: [
+        d.polygon([(n * (0.18 - i * 0.05) * s, n * (0.70 + i * 0.09) * s),
+                   (n * (0.82 + i * 0.05) * s, n * (0.70 + i * 0.09) * s),
+                   (n * (0.84 + i * 0.05) * s, n * (0.75 + i * 0.09) * s),
+                   (n * (0.16 - i * 0.05) * s, n * (0.75 + i * 0.09) * s)], fill=255)
+        for i in range(3)
+    ])
+    paint(c, ties, (150, 108, 72), (92, 62, 42), outline=(48, 32, 20), ow=1.8, shadow=True)
+    # Rieles convergentes
+    rails = _mask(n, lambda d, s: [
+        d.polygon([(n * .32 * s, n * .64 * s), (n * .38 * s, n * .64 * s), (n * .24 * s, n * .96 * s), (n * .12 * s, n * .96 * s)], fill=255),
+        d.polygon([(n * .62 * s, n * .64 * s), (n * .68 * s, n * .64 * s), (n * .88 * s, n * .96 * s), (n * .76 * s, n * .96 * s)], fill=255),
+    ])
+    paint(c, rails, (236, 244, 252), (144, 158, 176), outline=(44, 54, 68), ow=2.0)
+    # Cuerpo frontal de la locomotora
+    body = _mask(n, lambda d, s: d.rounded_rectangle([n * .22 * s, n * .08 * s, n * .78 * s, n * .72 * s], radius=n * .14 * s, fill=255))
+    paint(c, body, (226, 68, 72), (148, 32, 44), outline=(54, 20, 28), ow=2.6, shadow=True)
+    # Parabrisas azul oscuro y faros dorados
+    glass = _mask(n, lambda d, s: d.rounded_rectangle([n * .29 * s, n * .18 * s, n * .71 * s, n * .44 * s], radius=n * .06 * s, fill=255))
+    paint(c, glass, (150, 212, 248), (48, 104, 158), outline=(24, 48, 78), ow=1.6)
+    lights = _mask(n, lambda d, s: [
+        d.ellipse([n * .28 * s, n * .51 * s, n * .41 * s, n * .64 * s], fill=255),
+        d.ellipse([n * .59 * s, n * .51 * s, n * .72 * s, n * .64 * s], fill=255),
+    ])
+    paint(c, lights, (255, 246, 156), (242, 186, 48), outline=(120, 78, 14), ow=1.5)
+    gloss(c, body, 110, 0.42)
+    return finish(c, n)
+
+
+def icon_gear(n=128):
+    """Icono 2D de engranaje metalico de 8 dientes con centro hueco."""
+    c = _canvas(n)
+    r_outer, r_body, r_hole = 0.46, 0.35, 0.14
+    r_root, w_root, w_tip = 0.31, 0.075, 0.058
+
+    def draw(d, s):
+        for i in range(8):
+            ang = i * math.pi / 4
+            ux, uy = math.cos(ang), math.sin(ang)
+            tx, ty = -uy, ux
+            pts = [
+                (n * (0.5 + r_root * ux - w_root * tx) * s, n * (0.5 + r_root * uy - w_root * ty) * s),
+                (n * (0.5 + r_outer * ux - w_tip * tx) * s, n * (0.5 + r_outer * uy - w_tip * ty) * s),
+                (n * (0.5 + r_outer * ux + w_tip * tx) * s, n * (0.5 + r_outer * uy + w_tip * ty) * s),
+                (n * (0.5 + r_root * ux + w_root * tx) * s, n * (0.5 + r_root * uy + w_root * ty) * s),
+            ]
+            d.polygon(pts, fill=255)
+        d.ellipse([n * (0.5 - r_body) * s, n * (0.5 - r_body) * s, n * (0.5 + r_body) * s, n * (0.5 + r_body) * s], fill=255)
+        d.ellipse([n * (0.5 - r_hole) * s, n * (0.5 - r_hole) * s, n * (0.5 + r_hole) * s, n * (0.5 + r_hole) * s], fill=0)
+
+    m = _mask(n, draw)
+    paint(c, m, (234, 240, 248), (146, 158, 174), outline=(38, 46, 58), ow=2.5, shadow=True)
+    ring = _canvas(n)
+    rd = ImageDraw.Draw(ring)
+    s = SSU
+    for r_ring, col, w in ((0.245, (48, 58, 74, 75), 0.028), (0.232, (246, 250, 255, 130), 0.020)):
+        rd.ellipse(
+            [n * (0.5 - r_ring) * s, n * (0.5 - r_ring) * s, n * (0.5 + r_ring) * s, n * (0.5 + r_ring) * s],
+            outline=col,
+            width=max(1, int(w * n * s)),
+        )
+    c.alpha_composite(ring)
+    gloss(c, m, 115, 0.42)
+    return finish(c, n)
+
+
 ICONS_2D = {"coin": icon_coin, "simcash": icon_simcash, "pop": icon_pop, "power": icon_power,
-            "water": icon_water, "star": icon_star, "smile": icon_smile, "level": icon_level}
+            "water": icon_water, "star": icon_star, "smile": icon_smile, "level": icon_level,
+            "rail": icon_rail, "gear": icon_gear}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -572,6 +643,129 @@ def g_ceramica(sp):
     sp.cylinder(0.5, 0.5, 18, 6, 5, (74, 168, 186), top_color=(56, 120, 136), shadow=False)
 
 
+def g_hielo_puro(sp):
+    _bx(sp, 0.44, 0.50, 0.20, 0.18, 0, 18, (118, 214, 246), 1.05)
+    _bx(sp, 0.44, 0.50, 0.16, 0.14, 18, 23, (196, 242, 255))
+    sp.cone(0.68, 0.56, 0, 7, 22, (148, 230, 255), shadow=False)
+
+
+def g_piel_artica(sp):
+    sp.blob(0.50, 0.52, 7, 16, (156, 118, 84), 0.55, 2, variation=0.14, shadow=False)
+    sp.blob(0.50, 0.48, 13, 14, (238, 230, 218), 0.62, 3, variation=0.14, shadow=False)
+    sp.blob(0.46, 0.44, 18, 9, (250, 246, 240), 0.70, 4, variation=0.10, shadow=False)
+
+
+def g_abrigo_polar(sp):
+    _bx(sp, 0.50, 0.50, 0.24, 0.12, 3, 24, (54, 118, 198))
+    _bx(sp, 0.24, 0.50, 0.06, 0.09, 7, 22, (46, 104, 178))
+    _bx(sp, 0.76, 0.50, 0.06, 0.09, 7, 22, (46, 104, 178))
+    _bx(sp, 0.50, 0.50, 0.25, 0.13, 0, 3.5, (242, 240, 236))
+    sp.blob(0.50, 0.50, 26, 9.5, (246, 244, 240), 0.78, 5, shadow=False)
+
+
+def g_chocolate_caliente(sp):
+    sp.cylinder(0.48, 0.50, 0, 12, 20, (196, 62, 56), band=(6, 10, (246, 236, 214)), top_color=(102, 54, 32), shadow=False)
+    sp.blob(0.48, 0.50, 22, 8.5, (248, 244, 236), 0.70, 6, shadow=False)
+    _bx(sp, 0.70, 0.50, 0.05, 0.03, 6, 16, (214, 72, 66))
+    _bx(sp, 0.54, 0.48, 0.02, 0.02, 22, 31, (154, 90, 48))
+
+
+def g_granito(sp):
+    _bx(sp, 0.44, 0.54, 0.22, 0.18, 0, 13, (124, 128, 136))
+    _bx(sp, 0.54, 0.46, 0.18, 0.15, 13, 23, (164, 170, 178))
+
+
+def g_cobre(sp):
+    for (cx, cy, z) in ((0.38, 0.56, 0), (0.62, 0.56, 0), (0.50, 0.44, 8)):
+        _bx(sp, cx, cy, 0.14, 0.08, z, z + 8, (212, 118, 66))
+        _bx(sp, cx, cy, 0.11, 0.06, z + 8, z + 10, (238, 154, 96))
+
+
+def g_campana_bronce(sp):
+    _bx(sp, 0.50, 0.50, 0.28, 0.05, 25, 30, (132, 86, 48))
+    sp.frustum(0.50, 0.50, 4, 13.5, 7.5, 19, (212, 156, 66), top_color=(240, 194, 98), shadow=False)
+    sp.cylinder(0.50, 0.50, 1, 3.0, 4, (146, 104, 42), shadow=False)
+
+
+def g_queso_curado(sp):
+    sp.cylinder(0.50, 0.50, 0, 17, 13, (238, 188, 54), band=(0, 2.5, (198, 140, 38)), top_color=(250, 212, 86), shadow=False)
+    sp.blob(0.62, 0.44, 14, 3.2, (218, 160, 42), 0.7, 1, shadow=False)
+    sp.blob(0.42, 0.58, 14, 2.6, (218, 160, 42), 0.7, 2, shadow=False)
+
+
+def g_arenisca(sp):
+    _bx(sp, 0.46, 0.52, 0.26, 0.18, 0, 11, (198, 108, 62))
+    _bx(sp, 0.54, 0.46, 0.20, 0.15, 11, 21, (222, 138, 84))
+
+
+def g_agave(sp):
+    sp.blob(0.50, 0.52, 9, 10, (66, 144, 128), 0.85, 3, shadow=False)
+    for (cx, cy, h) in ((0.30, 0.50, 18), (0.70, 0.50, 18), (0.50, 0.30, 18), (0.50, 0.70, 18), (0.50, 0.50, 26)):
+        sp.cone(cx, cy, 4, 5.5, h, (86, 176, 154), shadow=False)
+
+
+def g_vasija_adobe(sp):
+    sp.frustum(0.50, 0.50, 0, 7.5, 13.0, 13, (198, 102, 64), top_color=(198, 102, 64), shadow=False)
+    sp.frustum(0.50, 0.50, 13, 13.0, 6.5, 9, (198, 102, 64), band=(2, 5, (68, 176, 186)), top_color=(102, 54, 36), shadow=False)
+    sp.cylinder(0.50, 0.50, 22, 7.5, 3, (238, 222, 192), top_color=(96, 50, 34), shadow=False)
+
+
+def g_elixir_agave(sp):
+    sp.cylinder(0.50, 0.50, 0, 11, 16, (214, 146, 48), band=(5, 11, (64, 168, 148)), top_color=(238, 176, 74), shadow=False)
+    sp.cylinder(0.50, 0.50, 16, 4.5, 9, (222, 158, 56), top_color=(244, 192, 94), shadow=False)
+    sp.cylinder(0.50, 0.50, 25, 3.8, 4, (162, 106, 56), top_color=(190, 132, 76), shadow=False)
+
+
+def g_coral_marino(sp):
+    _bx(sp, 0.50, 0.52, 0.22, 0.16, 0, 4, (226, 206, 164))
+    sp.cylinder(0.42, 0.50, 4, 4.5, 17, (242, 100, 108), top_color=(252, 140, 146), shadow=False)
+    sp.cylinder(0.60, 0.54, 4, 4.0, 14, (246, 142, 82), top_color=(254, 176, 118), shadow=False)
+    sp.blob(0.42, 0.48, 22, 5.5, (246, 118, 126), 0.9, 4, shadow=False)
+    sp.blob(0.60, 0.54, 19, 5.0, (250, 156, 98), 0.9, 5, shadow=False)
+
+
+def g_perla(sp):
+    sp.cylinder(0.50, 0.52, 0, 16, 6, (230, 194, 210), top_color=(246, 226, 236), shadow=False)
+    sp.blob(0.50, 0.50, 12, 9.5, (250, 246, 252), 0.95, 7, shadow=False, specular=0.55)
+
+
+def g_tabla_surf(sp):
+    _bx(sp, 0.50, 0.50, 0.11, 0.04, 2, 30, (56, 196, 212))
+    _bx(sp, 0.50, 0.50, 0.04, 0.045, 2, 30, (246, 102, 88))
+    _bx(sp, 0.50, 0.50, 0.07, 0.042, 28, 34, (248, 214, 72))
+
+
+def g_coctel_coco(sp):
+    sp.blob(0.50, 0.52, 10, 13, (124, 82, 48), 0.85, 8, shadow=False)
+    sp.cylinder(0.50, 0.52, 16, 8.5, 3, (246, 242, 230), top_color=(252, 250, 244), shadow=False)
+    _bx(sp, 0.58, 0.48, 0.025, 0.025, 18, 32, (242, 74, 98))
+    _bx(sp, 0.36, 0.52, 0.05, 0.03, 18, 25, (248, 210, 56))
+
+
+def g_jade_ancestral(sp):
+    _bx(sp, 0.50, 0.52, 0.20, 0.16, 0, 7, (214, 168, 72))
+    sp.cone(0.50, 0.50, 7, 10.5, 22, (46, 214, 128), shadow=False)
+    _bx(sp, 0.50, 0.50, 0.12, 0.10, 7, 16, (72, 236, 152))
+
+
+def g_ambrosia(sp):
+    sp.frustum(0.50, 0.50, 0, 6.5, 11.0, 16, (238, 188, 56), band=(6, 10, (206, 146, 38)), top_color=(254, 236, 120), shadow=False)
+    sp.blob(0.50, 0.50, 19, 7.0, (255, 242, 146), 0.75, 9, shadow=False, specular=0.5)
+
+
+def g_alma_espectral(sp):
+    _bx(sp, 0.50, 0.50, 0.16, 0.14, 0, 5, (76, 82, 98))
+    _bx(sp, 0.50, 0.50, 0.14, 0.12, 22, 26, (176, 142, 78))
+    sp.blob(0.50, 0.50, 14, 10.5, (72, 244, 232), 1.0, 10, shadow=False, specular=0.55)
+
+
+def g_chip_cuantico(sp):
+    _bx(sp, 0.50, 0.50, 0.28, 0.24, 2, 7, (50, 58, 74))
+    _bx(sp, 0.50, 0.50, 0.30, 0.04, 1, 4, (232, 184, 56))
+    _bx(sp, 0.50, 0.50, 0.04, 0.26, 1, 4, (232, 184, 56))
+    _bx(sp, 0.50, 0.50, 0.14, 0.12, 7, 13, (44, 232, 252))
+
+
 GOOD_ICONS = {"metal": g_metal, "madera": g_madera, "plastico": g_plastico, "minerales": g_minerales, "quimicos": g_quimicos,
               "semillas": g_semillas, "textiles": g_textiles, "harina": g_harina, "cacao": g_cacao,
               "silicio": g_silicio, "bateria": g_bateria, "arcilla": g_arcilla, "pigmento": g_pigmento,
@@ -581,4 +775,9 @@ GOOD_ICONS = {"metal": g_metal, "madera": g_madera, "plastico": g_plastico, "min
               "pan": g_pan, "pastel": g_pastel, "bombones": g_bombones, "pizza": g_pizza, "batido": g_batido, "menu_gourmet": g_menu_gourmet,
               "telefono": g_telefono, "dron": g_dron, "consola": g_consola, "escultura": g_escultura, "cuadro": g_cuadro, "ceramica": g_ceramica,
               "excavadora": g_excavadora, "apisonadora": g_apisonadora, "hormigonera": g_hormigonera,
-              "camara": g_camara, "candado": g_candado, "viga": g_viga}
+              "camara": g_camara, "candado": g_candado, "viga": g_viga,
+              "hielo_puro": g_hielo_puro, "piel_artica": g_piel_artica, "abrigo_polar": g_abrigo_polar, "chocolate_caliente": g_chocolate_caliente,
+              "granito": g_granito, "cobre": g_cobre, "campana_bronce": g_campana_bronce, "queso_curado": g_queso_curado,
+              "arenisca": g_arenisca, "agave": g_agave, "vasija_adobe": g_vasija_adobe, "elixir_agave": g_elixir_agave,
+              "coral_marino": g_coral_marino, "perla": g_perla, "tabla_surf": g_tabla_surf, "coctel_coco": g_coctel_coco,
+              "jade_ancestral": g_jade_ancestral, "ambrosia": g_ambrosia, "alma_espectral": g_alma_espectral, "chip_cuantico": g_chip_cuantico}

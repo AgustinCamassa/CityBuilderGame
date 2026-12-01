@@ -11,6 +11,8 @@ signal tax_collected(count: int)      # se cobraron impuestos de varias vivienda
 signal house_upgraded(new_level: int)
 signal milestone_reached(name: String)
 
+const CITY_NAME_MAX_LEN := 16
+
 var coins: int = 0
 var simcash: int = 0
 var xp: int = 0
@@ -23,22 +25,30 @@ var specials: Dictionary = {}    # materiales de expansion (no ocupan almacen)
 
 var buildings: Dictionary = {}   # uid (int) -> Dictionary con los datos del edificio
 var roads: Dictionary = {}       # Vector2i -> nivel de la calle (1 calle, 2 avenida, 3 bulevar)
+var rails: Dictionary = {}       # Vector2i -> true si hay via ferrea
 var zones: Dictionary = {}       # Vector2i (zona) -> true si esta desbloqueada
 var conn: Dictionary = {}        # Vector2i -> casilla siguiente hacia la autopista (calles conectadas)
+var rail_conn: Dictionary = {}   # Vector2i -> true si la via esta conectada a la red del Desierto
 var traffic: Dictionary = {}     # Vector2i -> carga de trafico acumulada
 var pollution: Dictionary = {}   # Vector2i -> contaminacion de la casilla (cache)
 var svc_cover: Dictionary = {}   # id de servicio -> {casilla de calle: true} (cache)
 var transit_cover: Dictionary = {}  # casilla de calle -> reduccion de trafico (cache)
 var tutorial_step: int = 0       # 0 = no empezado; -1 = terminado u omitido
+var seen_guides: Dictionary = {} # id de guia -> true si ya fue vista
 var anim_on: bool = true
+var music_vol: float = 1.0       # volumen de musica de fondo (0.0..1.0)
+var sfx_vol: float = 1.0         # volumen de efectos y clics del HUD (0.0..1.0)
+var ambient_vol: float = 1.0     # volumen de ambiente residual (internamente <= 85% de musica)
 var occupancy: Dictionary = {}   # Vector2i -> uid (cache, se reconstruye)
 var next_uid: int = 1
+var variant_bags: Dictionary = {} # "%s_%d" % [type, lv] -> Array de [design, color] restantes
 
 var orders: Array = []           # ranuras de pedidos (ver gs_production.gd)
 var next_order_id: int = 1
 var stats: Dictionary = {}       # estadisticas calculadas (poblacion, energia...)
 
 # Gestion de la ciudad (estilo Cities: Skylines)
+var city_name: String = ""
 var tax_level: int = GameData.TAX_DEFAULT
 var policies: Dictionary = {}    # id de politica -> true
 var milestone: int = 0           # hitos de poblacion ya alcanzados
@@ -122,6 +132,30 @@ func add_pass_points(pts: int) -> void:
 
 func notify(message: String) -> void:
 	toast.emit(message)
+
+
+func display_city_name() -> String:
+	if city_name != "":
+		return city_name
+	if has_method("city_title"):
+		return String(call("city_title"))
+	return GameData.MILESTONE_START
+
+
+func set_city_name(raw: String) -> String:
+	var clean: String = raw.strip_edges().substr(0, CITY_NAME_MAX_LEN)
+	city_name = clean
+	state_changed.emit()
+	return city_name
+
+
+func has_rail_at(c: Vector2i) -> bool:
+	if rails.has(c):
+		return true
+	if GameData.is_rail_highway(c):
+		var z: Vector2i = GameData.zone_of(c)
+		return not GameData.in_bounds(c) or not GameData.is_valid_zone(z) or not zones.has(z)
+	return false
 
 
 # --- Monedas y experiencia --------------------------------------------------
@@ -267,13 +301,15 @@ func pay_specials(req: Dictionary, use_simcash: bool) -> bool:
 
 
 ## Con probabilidad 'chance' entrega un material de expansion al azar. Devuelve su id o "".
-func roll_special(chance: float) -> String:
+func roll_special(chance: float, source: String = "") -> String:
 	if randf() >= chance:
 		return ""
 	var ids: Array = GameData.SPECIALS.keys()
-	var id: String = ids[randi() % ids.size()]
+	var id: String = String(ids[randi() % ids.size()])
 	add_special(id, 1)
-	notify("¡Material encontrado: %s!" % GameData.special_name(id))
+	var use_lbl: String = "expansión de mapa" if String(GameData.SPECIALS[id].get("use", "")) == "zona" else "ampliación de almacén"
+	var src_lbl: String = (" (%s)" % source) if source != "" else ""
+	notify("¡Material de %s obtenido! +1 %s%s" % [use_lbl, GameData.special_name(id), src_lbl])
 	return id
 
 

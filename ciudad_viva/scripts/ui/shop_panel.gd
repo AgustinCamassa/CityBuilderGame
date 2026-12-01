@@ -1,5 +1,5 @@
 extends ModalBase
-## Centro de Tienda y Monetizacion (estilo SimCity BuildIt):
+## Centro de Tienda y Monetizacion:
 ## - Tienda (lotes reales de Gemas/Diamantes y Monedas + Suscripcion Premium)
 ## - Pase de Alcalde (Freemium + Premium por suscripcion, 20 niveles)
 ## - Continuidad Diaria (30 dias con bonus semanal, quincenal y mensual) + Cofre Semanal
@@ -20,6 +20,8 @@ func _build() -> void:
 	_tabs_row = UiKit.hbox(10)
 	body.add_child(_tabs_row)
 	_content = UiKit.vbox(12)
+	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(_content)
 
 
@@ -71,7 +73,9 @@ func _build_store_tab() -> void:
 		note.add_child(UiKit.label("MODO DEMO: las compras y suscripciones se simulan al instante sin cobro real.", 22, UiKit.TEXT))
 		_content.add_child(note)
 
-	var sc: ScrollContainer = UiKit.scroll(false, Vector2(0.0, 620.0))
+	var sc: ScrollContainer = UiKit.scroll(false, Vector2(0.0, 500.0))
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var v: VBoxContainer = UiKit.vbox(14)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(v)
@@ -179,7 +183,9 @@ func _build_pass_tab() -> void:
 	hv.add_child(UiKit.label("Gana puntos: Recoger bienes (+2), Resolver incidentes (+10), Pedidos (+15), Mejorar casas/oficinas (+20/+25), Mejorar fábricas/tiendas (+40).", 20, UiKit.MUTED))
 	_content.add_child(head)
 
-	var sc: ScrollContainer = UiKit.scroll(false, Vector2(0.0, 510.0))
+	var sc: ScrollContainer = UiKit.scroll(false, Vector2(0.0, 500.0))
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var rows: VBoxContainer = UiKit.vbox(8)
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(rows)
@@ -258,6 +264,14 @@ func _pass_tier_row(idx: int, prem_active: bool) -> Control:
 
 # --- TAB 2: Recompensas Diarias por Continuidad (30 dias) y Cofre Semanal --------
 func _build_daily_chest_tab() -> void:
+	var sc: ScrollContainer = UiKit.scroll(false, Vector2(0.0, 500.0))
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var v: VBoxContainer = UiKit.vbox(12)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(v)
+	_content.add_child(sc)
+
 	# Cofre semanal
 	var chest_p: PanelContainer = UiKit.panel(Color(0.18, 0.24, 0.34), 16, 14.0)
 	var ch_row: HBoxContainer = UiKit.hbox(16)
@@ -278,7 +292,7 @@ func _build_daily_chest_tab() -> void:
 		var b_wait: Button = UiKit.button("En %s" % UiKit.fmt_time(GameState.weekly_chest_left()), UiKit.GRAY, Vector2(280.0, 74.0), 23)
 		b_wait.disabled = true
 		ch_row.add_child(b_wait)
-	_content.add_child(chest_p)
+	v.add_child(chest_p)
 
 	# Calendario de continuidad diaria (30 dias: bonus semanal, quincenal y mensual)
 	var can_d: bool = GameState.can_claim_daily()
@@ -296,7 +310,7 @@ func _build_daily_chest_tab() -> void:
 		var b_done: Button = UiKit.button("Día de hoy reclamado ✔", UiKit.GRAY, Vector2(320.0, 62.0), 22)
 		b_done.disabled = true
 		d_hdr.add_child(b_done)
-	_content.add_child(d_hdr)
+	v.add_child(d_hdr)
 
 	var grid: GridContainer = UiKit.grid(6, 8)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -316,11 +330,19 @@ func _build_daily_chest_tab() -> void:
 		cv.add_child(UiKit.label(top_t, 18, UiKit.GOLD if tag != "" else (UiKit.GREEN if is_today else UiKit.MUTED)))
 		cv.add_child(UiKit.label(_fmt_bundle(rew), 17, UiKit.TEXT))
 		grid.add_child(cell)
-	_content.add_child(grid)
+	v.add_child(grid)
 
 
 # --- TAB 3: Videos Recompensados (produccion ilimitados · max 5 al dia para gemas) --
 func _build_videos_tab() -> void:
+	var sc: ScrollContainer = UiKit.scroll(false, Vector2(0.0, 500.0))
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var v: VBoxContainer = UiKit.vbox(12)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(v)
+	_content.add_child(sc)
+
 	var rem: int = GameState.gem_ads_remaining_today()
 	var hdr: PanelContainer = UiKit.panel(UiKit.PANEL_LIGHT, 16, 12.0)
 	var hv: VBoxContainer = UiKit.vbox(6)
@@ -337,7 +359,7 @@ func _build_videos_tab() -> void:
 	hv.add_child(UiKit.label("Estado actual:  Velocidad x2 = %s   |   +%d Espacios temporales = %s" % [
 		boost_txt, GameData.AD_TEMP_SLOTS, slots_txt,
 	], 22, Color(0.45, 0.88, 1.0)))
-	_content.add_child(hdr)
+	v.add_child(hdr)
 
 	var grid: GridContainer = UiKit.grid(2, 16)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -357,7 +379,7 @@ func _build_videos_tab() -> void:
 		"Bonus de Monedas Extra",
 		"Recibe +750 monedas extra para seguir expandiendo tu ciudad. (Ilimitado)",
 		"Ver vídeo (+750 monedas)", false, _ad_coins))
-	_content.add_child(grid)
+	v.add_child(grid)
 
 
 func _video_card(t: String, desc: String, btn_lbl: String, disabled: bool, cb: Callable) -> Control:

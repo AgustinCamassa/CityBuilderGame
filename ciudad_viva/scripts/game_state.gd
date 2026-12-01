@@ -5,7 +5,7 @@ extends "res://scripts/gs_economy.gd"
 signal ticked                      # cada medio segundo (para refrescar temporizadores)
 
 const SAVE_PATH := "user://ciudad_viva_save.json"
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 const TICK_SECONDS := 0.5
 const AUTOSAVE_SECONDS := 15.0
 
@@ -52,15 +52,20 @@ func new_game() -> void:
 	specials = {"excavadora": 1, "apisonadora": 1, "hormigonera": 1, "camara": 1, "candado": 1, "viga": 1}
 	buildings.clear()
 	roads.clear()
+	rails.clear()
 	occupancy.clear()
 	next_uid = 1
+	variant_bags.clear()
 	orders.clear()
 	next_order_id = 1
 	offline_seconds = 0.0
 	zones.clear()
 	zones[GameData.START_ZONE] = true
 	roads[GameData.ENTRY] = 4
+	rails[GameData.RAIL_ENTRY] = true
 	tutorial_step = 0
+	seen_guides.clear()
+	city_name = ""
 	tax_level = GameData.TAX_DEFAULT
 	policies.clear()
 	milestone = 0
@@ -99,6 +104,9 @@ func to_dict() -> Dictionary:
 	var road_list: Array = []
 	for c in roads:
 		road_list.append([c.x, c.y, int(roads[c])])
+	var rail_list: Array = []
+	for rc in rails:
+		rail_list.append([rc.x, rc.y])
 	var zone_list: Array = []
 	for z in zones:
 		zone_list.append([z.x, z.y])
@@ -107,10 +115,12 @@ func to_dict() -> Dictionary:
 		"coins": coins, "simcash": simcash, "xp": xp, "level": level,
 		"warehouse": warehouse, "warehouse_cap": warehouse_cap,
 		"warehouse_upgrades": warehouse_upgrades, "specials": specials,
-		"buildings": buildings.values(), "roads": road_list, "next_uid": next_uid,
+		"buildings": buildings.values(), "roads": road_list, "rails": rail_list, "next_uid": next_uid,
+		"variant_bags": variant_bags,
 		"orders": orders, "next_order_id": next_order_id,
-		"zones": zone_list, "tutorial_step": tutorial_step, "anim_on": anim_on,
-		"tax_level": tax_level, "policies": policies.keys(), "milestone": milestone,
+		"zones": zone_list, "tutorial_step": tutorial_step, "seen_guides": seen_guides.keys(), "anim_on": anim_on,
+		"music_vol": music_vol, "sfx_vol": sfx_vol, "ambient_vol": ambient_vol,
+		"city_name": city_name, "tax_level": tax_level, "policies": policies.keys(), "milestone": milestone,
 		"depot": depot, "market_offers": market_offers, "market_refresh_at": market_refresh_at,
 		"pass_points": pass_points, "pass_premium_until": pass_premium_until,
 		"pass_free_claimed": pass_free_claimed, "pass_prem_claimed": pass_prem_claimed,
@@ -154,8 +164,10 @@ func load_game() -> bool:
 
 func from_dict(d: Dictionary) -> bool:
 	var ver: int = int(d.get("version", 0))
-	if ver != 2 and ver != SAVE_VERSION:
+	if ver != 2 and ver != 3 and ver != SAVE_VERSION:
 		return false
+	var tile_shift: int = 36 if ver < 4 else 0
+	var zone_shift: int = 3 if ver < 4 else 0
 	coins = int(d.get("coins", 0))
 	simcash = int(d.get("simcash", 0))
 	xp = int(d.get("xp", 0))
@@ -184,18 +196,58 @@ func from_dict(d: Dictionary) -> bool:
 		if not GameData.BUILDINGS.has(b.get("type", "")):
 			continue
 		_normalize_building(b)
+		if tile_shift > 0:
+			b["x"] = int(b["x"]) + tile_shift
+			b["y"] = int(b["y"]) + tile_shift
 		buildings[int(b["uid"])] = b
+	rebuild_occupancy()
+
+	variant_bags.clear()
+	var raw_bags: Dictionary = d.get("variant_bags", {})
+	for bk in raw_bags:
+		var arr: Array = []
+		if typeof(raw_bags[bk]) == TYPE_ARRAY:
+			for item in raw_bags[bk]:
+				if typeof(item) == TYPE_ARRAY and (item as Array).size() >= 2:
+					arr.append([int(item[0]), int(item[1])])
+		variant_bags[String(bk)] = arr
 
 	roads.clear()
 	for r in d.get("roads", []):
-		roads[Vector2i(int(r[0]), int(r[1]))] = clampi(int(r[2]) if r.size() > 2 else 1, 1, GameData.ROAD_LEVELS.size())
+		roads[Vector2i(int(r[0]) + tile_shift, int(r[1]) + tile_shift)] = clampi(int(r[2]) if r.size() > 2 else 1, 1, GameData.ROAD_LEVELS.size())
 	zones.clear()
 	for zr in d.get("zones", []):
-		zones[Vector2i(int(zr[0]), int(zr[1]))] = true
+		var zz := Vector2i(int(zr[0]) + zone_shift, int(zr[1]) + zone_shift)
+		if GameData.is_valid_zone(zz):
+			zones[zz] = true
 	if zones.is_empty():
 		zones[GameData.START_ZONE] = true
+	rails.clear()
+	if d.has("rails"):
+		for rr in d.get("rails", []):
+			rails[Vector2i(int(rr[0]) + tile_shift, int(rr[1]) + tile_shift)] = true
+	else:
+		if not occupancy.has(GameData.RAIL_ENTRY) and not roads.has(GameData.RAIL_ENTRY):
+			rails[GameData.RAIL_ENTRY] = true
+		for dz in [Vector2i(5, 9), Vector2i(5, 10)]:
+			if zones.has(dz):
+				var zr_d: Rect2i = GameData.zone_rect(dz)
+				for hy in range(zr_d.position.y, zr_d.position.y + zr_d.size.y):
+					var rc := Vector2i(GameData.RAIL_ENTRY.x, hy)
+					if not occupancy.has(rc) and not roads.has(rc):
+						rails[rc] = true
+	sync_bridge_roads()
 	tutorial_step = int(d.get("tutorial_step", -1))
+	seen_guides.clear()
+	for gid in d.get("seen_guides", []):
+		var g_str: String = String(gid)
+		if g_str != "":
+			seen_guides[g_str] = true
 	anim_on = bool(d.get("anim_on", true))
+	music_vol = clampf(float(d.get("music_vol", 1.0)), 0.0, 1.0)
+	sfx_vol = clampf(float(d.get("sfx_vol", 1.0)), 0.0, 1.0)
+	ambient_vol = clampf(float(d.get("ambient_vol", 1.0)), 0.0, 1.0)
+	city_name = String(d.get("city_name", "")).strip_edges().substr(0, CITY_NAME_MAX_LEN)
 	tax_level = clampi(int(d.get("tax_level", GameData.TAX_DEFAULT)), 0, GameData.TAX_LEVELS.size() - 1)
 	policies = {}
 	for pid in d.get("policies", []):
@@ -209,9 +261,10 @@ func from_dict(d: Dictionary) -> bool:
 		var items: Dictionary = {}
 		for g in o.get("items", {}):
 			items[g] = int(o["items"][g])
+		var slot_tier: int = clampi(int(o.get("tier", order_tier_of_slot(orders.size()))), 0, GameData.ORDER_TIERS.size() - 1)
 		orders.append({
-			"id": int(o.get("id", -1)), "items": items, "coins": int(o.get("coins", 0)),
-			"xp": int(o.get("xp", 0)), "wait_until": float(o.get("wait_until", 0.0)),
+			"id": int(o.get("id", -1)), "tier": slot_tier, "items": items, "coins": int(o.get("coins", 0)),
+			"xp": int(o.get("xp", 0)), "diamonds": int(o.get("diamonds", 0)), "wait_until": float(o.get("wait_until", 0.0)),
 		})
 
 	depot.clear()

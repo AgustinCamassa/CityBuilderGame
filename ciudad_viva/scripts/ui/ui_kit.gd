@@ -40,6 +40,7 @@ static func button(text: String, color: Color = GREEN, min_size: Vector2 = Vecto
 	b.text = text
 	b.custom_minimum_size = min_size
 	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
 	b.add_theme_font_size_override("font_size", font_size)
 	b.add_theme_color_override("font_color", TEXT)
 	b.add_theme_color_override("font_hover_color", TEXT)
@@ -64,6 +65,7 @@ static func label(text: String, size: int = 28, color: Color = TEXT, align: Hori
 
 static func panel(color: Color = PANEL, radius: int = 24, margin: float = 20.0) -> PanelContainer:
 	var p: PanelContainer = PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
 	if radius >= 24:
 		p.add_theme_stylebox_override("panel", skinned("panel", Vector4(36.0, 36.0, 36.0, 36.0), color, 1.28, margin, radius))
 	else:
@@ -99,16 +101,144 @@ static func spacer() -> Control:
 	return c
 
 
+class TouchScroll extends ScrollContainer:
+	var drag_horizontal: bool = false
+	var _dragging: bool = false
+	var _drag_started: bool = false
+	var _last_pos: Vector2 = Vector2.ZERO
+	var _start_pos: Vector2 = Vector2.ZERO
+	var _touch_idx: int = -1
+	var _scroll_rem: float = 0.0
+	var _suppress_emulated_release: bool = false
+
+	func _can_scroll() -> bool:
+		if get_child_count() == 0:
+			return false
+		var child: Control = get_child(0) as Control
+		if child == null:
+			return false
+		if drag_horizontal:
+			return child.size.x > size.x + 1.0
+		return child.size.y > size.y + 1.0
+
+	func _apply_drag_delta(delta: Vector2) -> void:
+		var axis_delta: float = delta.x if drag_horizontal else delta.y
+		_scroll_rem += axis_delta
+		var step: int = int(_scroll_rem)
+		if step != 0:
+			_scroll_rem -= float(step)
+			if drag_horizontal:
+				scroll_horizontal -= step
+			else:
+				scroll_vertical -= step
+
+	func _input(ev: InputEvent) -> void:
+		if not is_visible_in_tree():
+			_dragging = false
+			_drag_started = false
+			_touch_idx = -1
+			_scroll_rem = 0.0
+			return
+
+		if ev is InputEventScreenTouch:
+			var st: InputEventScreenTouch = ev as InputEventScreenTouch
+			if st.pressed:
+				if not _dragging and get_global_rect().has_point(st.position) and _can_scroll():
+					_dragging = true
+					_drag_started = false
+					_touch_idx = st.index
+					_start_pos = st.position
+					_last_pos = st.position
+					_scroll_rem = 0.0
+					_suppress_emulated_release = false
+			elif _dragging and st.index == _touch_idx:
+				var was_drag: bool = _drag_started
+				_dragging = false
+				_drag_started = false
+				_touch_idx = -1
+				_scroll_rem = 0.0
+				if was_drag:
+					_suppress_emulated_release = true
+					get_viewport().set_input_as_handled()
+			return
+
+		if ev is InputEventScreenDrag:
+			var sd: InputEventScreenDrag = ev as InputEventScreenDrag
+			if not _dragging or sd.index != _touch_idx:
+				return
+			if not _drag_started:
+				if sd.position.distance_to(_start_pos) > 12.0:
+					_drag_started = true
+					_last_pos = sd.position
+					get_viewport().set_input_as_handled()
+				return
+			_apply_drag_delta(sd.position - _last_pos)
+			_last_pos = sd.position
+			get_viewport().set_input_as_handled()
+			return
+
+		if ev is InputEventMouseButton:
+			var mb: InputEventMouseButton = ev as InputEventMouseButton
+			if mb.device == -1:
+				if not mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and (_suppress_emulated_release or (_touch_idx != -1 and _drag_started)):
+					_suppress_emulated_release = false
+					get_viewport().set_input_as_handled()
+				return
+			if mb.button_index != MOUSE_BUTTON_LEFT:
+				return
+			if mb.pressed:
+				if not _dragging and _touch_idx == -1 and get_global_rect().has_point(mb.position) and _can_scroll():
+					_dragging = true
+					_drag_started = false
+					_start_pos = mb.position
+					_last_pos = mb.position
+					_scroll_rem = 0.0
+			elif _dragging and _touch_idx == -1:
+				var was_drag: bool = _drag_started
+				_dragging = false
+				_drag_started = false
+				_scroll_rem = 0.0
+				if was_drag:
+					get_viewport().set_input_as_handled()
+			return
+
+		if ev is InputEventMouseMotion:
+			var mm: InputEventMouseMotion = ev as InputEventMouseMotion
+			if mm.device == -1:
+				if _touch_idx != -1 and _drag_started:
+					get_viewport().set_input_as_handled()
+				return
+			if not _dragging or _touch_idx != -1:
+				return
+			if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+				_dragging = false
+				_drag_started = false
+				_scroll_rem = 0.0
+				return
+			if not _drag_started:
+				if mm.position.distance_to(_start_pos) > 12.0:
+					_drag_started = true
+					_last_pos = mm.position
+					get_viewport().set_input_as_handled()
+				return
+			_apply_drag_delta(mm.position - _last_pos)
+			_last_pos = mm.position
+			get_viewport().set_input_as_handled()
+
+
 static func scroll(horizontal: bool, min_size: Vector2) -> ScrollContainer:
-	var s: ScrollContainer = ScrollContainer.new()
+	var s: TouchScroll = TouchScroll.new()
+	s.drag_horizontal = horizontal
 	s.custom_minimum_size = min_size
-	s.scroll_deadzone = 10
+	s.follow_focus = false
+	s.mouse_filter = Control.MOUSE_FILTER_PASS
+	s.clip_contents = true
 	if horizontal:
-		s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		s.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	else:
 		s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		s.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		s.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	return s
 
 

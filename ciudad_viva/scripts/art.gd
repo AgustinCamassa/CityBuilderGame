@@ -13,6 +13,10 @@ const P_GOODS := "res://assets/goods/%s.png"
 static var _mip: Dictionary = {}       # ruta -> Texture2D (con mipmaps)
 static var _raw: Dictionary = {}       # ruta -> Texture2D (tal cual, para interfaz)
 static var _roads_by_level: Dictionary = {}
+static var _rails: Array = []
+static var _rails_loaded: bool = false
+static var _rail_crossings: Array = []
+static var _rail_crossings_loaded: bool = false
 
 
 ## Textura con mipmaps (para el mapa: se ve nitida con zoom alejado). null si no existe.
@@ -135,22 +139,45 @@ static func has_sprite(b: Dictionary) -> bool:
 
 
 # --- Mundo --------------------------------------------------------------------------------
-static func _load_roads(level: int) -> Array:
+static func _load_grid_atlas(p: String, cols: int, rows: int) -> Array:
 	var out: Array = []
-	var p: String = P_WORLD % ("roads" if level == 1 else "roads_%d" % level)
 	if not ResourceLoader.exists(p):
 		return out
 	var atlas: Texture2D = load(p) as Texture2D
 	if atlas == null:
 		return out
+	var tw: int = maxi(1, floori(float(atlas.get_width()) / float(cols)))
+	var th: int = maxi(1, floori(float(atlas.get_height()) / float(rows)))
+	var total: int = cols * rows
 	var img: Image = atlas.get_image()
-	if img == null or img.is_compressed():
-		return out
-	for i in range(16):
-		var part: Image = img.get_region(Rect2i((i % 4) * 256, (i >> 2) * 128, 256, 128))
-		part.generate_mipmaps()
-		out.append(ImageTexture.create_from_image(part))
+	if img != null and not img.is_compressed():
+		for i in range(total):
+			var cx: int = i % cols
+			var cy: int = floori(float(i) / float(cols))
+			var part: Image = img.get_region(Rect2i(cx * tw, cy * th, tw, th))
+			part.generate_mipmaps()
+			out.append(ImageTexture.create_from_image(part))
+	else:
+		for i in range(total):
+			var cx: int = i % cols
+			var cy: int = floori(float(i) / float(cols))
+			var at := AtlasTexture.new()
+			at.atlas = atlas
+			at.region = Rect2(float(cx * tw), float(cy * th), float(tw), float(th))
+			out.append(at)
 	return out
+
+
+static func _load_4x4_atlas(p: String) -> Array:
+	return _load_grid_atlas(p, 4, 4)
+
+
+static func _load_roads(level: int) -> Array:
+	if not _rails_loaded:
+		_rails_loaded = true
+		_rails = _load_4x4_atlas(P_WORLD % "rails")
+	var p: String = P_WORLD % ("roads" if level == 1 else "roads_%d" % level)
+	return _load_4x4_atlas(p)
 
 
 ## Loseta de carretera segun mascara de vecinos y nivel (1-5). null si faltan los PNG.
@@ -164,8 +191,32 @@ static func road_tex(mask: int, level: int = 1) -> Texture2D:
 	return null
 
 
+## Loseta de via ferrea segun mascara de vecinos (N=1, E=2, S=4, W=8). null si falta rails.png.
+static func rail_tex(mask: int) -> Texture2D:
+	if not _rails_loaded:
+		_rails_loaded = true
+		_rails = _load_4x4_atlas(P_WORLD % "rails")
+	if _rails.size() == 16:
+		return _rails[clampi(mask, 0, 15)]
+	return null
+
+
+## Loseta de paso a nivel (0 = via N-S, 1 = via E-W, 2 = cruce multiple). null si falta rail_crossing.png.
+static func rail_crossing_tex(variant: int) -> Texture2D:
+	if not _rail_crossings_loaded:
+		_rail_crossings_loaded = true
+		_rail_crossings = _load_grid_atlas(P_WORLD % "rail_crossing", 3, 1)
+	if _rail_crossings.size() == 3:
+		return _rail_crossings[clampi(variant, 0, 2)]
+	return null
+
+
 static func highway_tex() -> Texture2D:
 	return tex(P_WORLD % "highway")
+
+
+static func world_tex(name: String) -> Texture2D:
+	return tex(P_WORLD % name)
 
 
 static func deco_keys() -> Array:
@@ -213,7 +264,7 @@ static func good_icon(id: String) -> Texture2D:
 	return tex(P_GOODS % id)
 
 
-# --- Vehiculos animados (coches, buses y tranvia) -----------------------------------
+# --- Vehiculos animados (coches, buses, tranvia y tren) -------------------------------
 const CAR_COLORS := 6
 const BUS_COLORS := 2
 
@@ -241,3 +292,7 @@ static func bus_key(color: int, dir_s: String) -> String:
 
 static func tram_key(dir_s: String) -> String:
 	return "tram_0_%s" % dir_s
+
+
+static func train_key(kind_tag: String, dir_s: String) -> String:
+	return "train_%s_%s" % [kind_tag, dir_s]

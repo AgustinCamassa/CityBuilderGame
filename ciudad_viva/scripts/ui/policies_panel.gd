@@ -1,5 +1,5 @@
 extends ModalBase
-## Panel de gobierno municipal (inspirado en Cities: Skylines):
+## Panel de gobierno municipal:
 ## - Hito de poblacion actual y progreso hacia el siguiente hito con recompensas.
 ## - Tipo impositivo (6%..14%): equilibrio entre recaudacion y felicidad.
 ## - Politicas de la ciudad: ordenanzas con efecto global y coste de mantenimiento.
@@ -69,7 +69,9 @@ func _build_taxes_box() -> void:
 func _build_policies_box() -> void:
 	var upkeep: int = roundi(GameState.policy_cost() * 100.0)
 	body.add_child(UiKit.label("Políticas municipales (mantenimiento actual: -%d%% de los impuestos cobrados):" % upkeep, 26, UiKit.TEXT))
-	var sc: ScrollContainer = UiKit.scroll(false, Vector2(0.0, 290.0))
+	var sc: ScrollContainer = UiKit.scroll(false, Vector2(0.0, 320.0))
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var grid: GridContainer = UiKit.grid(2, 12)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(grid)

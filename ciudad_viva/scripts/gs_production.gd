@@ -291,12 +291,38 @@ func collect_ready(uid: int, announce: bool = true) -> int:
 			break
 		ready.remove_at(0)
 		add_xp(int(GameData.GOODS[g]["xp"]))
-		roll_special(GameData.DROP_GOOD)
+		roll_special(GameData.DROP_GOOD, "Recoger producción")
 		moved += 1
 	if moved > 0:
 		add_pass_points(moved * int(GameData.PASS_POINTS["good"]))
 		city_changed.emit()
 	return moved
+
+
+func collect_one_ready(uid: int, ready_index: int) -> bool:
+	if not buildings.has(uid):
+		return false
+	var b: Dictionary = buildings[uid]
+	if not is_active(b) or not b.has("ready"):
+		return false
+	var ready: Array = b["ready"]
+	if ready_index < 0 or ready_index >= ready.size():
+		return false
+	if goods_free() < 1:
+		notify("Almacén lleno: vende, entrega pedidos o amplía el almacén")
+		return false
+	var g: String = String(ready[ready_index])
+	if not add_good(g, 1):
+		notify("Almacén lleno: vende, entrega pedidos o amplía el almacén")
+		return false
+	ready.remove_at(ready_index)
+	add_xp(int(GameData.GOODS[g]["xp"]))
+	add_pass_points(int(GameData.PASS_POINTS["collect"]))
+	state_changed.emit()
+	city_changed.emit()
+	notify("Recogido: %s" % GameData.GOODS[g]["name"])
+	roll_special(GameData.DROP_COLLECT, "Recoger producción")
+	return true
 
 
 func buy_extra_slot(uid: int) -> bool:
@@ -369,27 +395,93 @@ func finish_with_simcash(uid: int) -> bool:
 
 
 # --- Pedidos ----------------------------------------------------------------------
-func _empty_order_slot(wait: float) -> Dictionary:
-	return {"id": -1, "items": {}, "coins": 0, "xp": 0, "wait_until": now() + wait}
+func has_built_building(btype: String) -> bool:
+	if btype == "":
+		return true
+	for b in buildings.values():
+		if String(b.get("type", "")) == btype and is_built(b):
+			return true
+	return false
 
 
-func generate_order() -> Dictionary:
+func is_order_tier_unlocked(tier: int) -> bool:
+	if tier < 0 or tier >= GameData.ORDER_TIERS.size():
+		return false
+	return has_built_building(String(GameData.ORDER_TIERS[tier]["building"]))
+
+
+func order_tier_of_slot(index: int) -> int:
+	@warning_ignore("integer_division")
+	return clampi(index / GameData.ORDER_SLOTS, 0, GameData.ORDER_TIERS.size() - 1)
+
+
+func _empty_order_slot(wait: float, tier: int = 0) -> Dictionary:
+	return {"id": -1, "tier": tier, "items": {}, "coins": 0, "xp": 0, "diamonds": 0, "wait_until": now() + wait}
+
+
+func _order_good_pool(tier: int) -> Array:
 	var avail: Array = GameData.goods_available(level)
-	avail.shuffle()
-	var kinds: int = 1 + randi() % mini(3, avail.size())
+	if avail.is_empty():
+		return ["metal"]
+	if tier <= 0:
+		avail.shuffle()
+		return avail
+	avail.sort_custom(func(a: String, b: String) -> bool:
+		var ga: Dictionary = GameData.GOODS[a]
+		var gb: Dictionary = GameData.GOODS[b]
+		var sa: int = int(ga["price"])
+		var sb: int = int(gb["price"])
+		if not (ga["need"] as Dictionary).is_empty():
+			sa += 40 * tier
+		if not (gb["need"] as Dictionary).is_empty():
+			sb += 40 * tier
+		var pa: String = GameData.producer_of(a)
+		var pb: String = GameData.producer_of(b)
+		if pa != "" and GameData.BUILDINGS[pa].has("biome"):
+			sa += 35 * tier
+		if pb != "" and GameData.BUILDINGS[pb].has("biome"):
+			sb += 35 * tier
+		if bool(ga.get("rare", false)):
+			sa += 80 * tier
+		if bool(gb.get("rare", false)):
+			sb += 80 * tier
+		return sa > sb
+	)
+	var keep_frac: float = 0.75 if tier == 1 else (0.60 if tier == 2 else 0.50)
+	var keep: int = mini(avail.size(), maxi(mini(6, avail.size()), roundi(float(avail.size()) * keep_frac)))
+	var pool: Array = avail.slice(0, keep)
+	pool.shuffle()
+	return pool
+
+
+func generate_order(tier: int = 0) -> Dictionary:
+	var t_idx: int = clampi(tier, 0, GameData.ORDER_TIERS.size() - 1)
+	var tinfo: Dictionary = GameData.ORDER_TIERS[t_idx]
+	var pool: Array = _order_good_pool(t_idx)
+	var min_k: int = mini(int(tinfo["min_kinds"]), pool.size())
+	var max_k: int = mini(int(tinfo["max_kinds"]), pool.size())
+	var kinds: int = min_k if max_k <= min_k else min_k + randi() % (max_k - min_k + 1)
+	var qty_mult: int = maxi(1, int(tinfo["qty_mult"]))
 	var items: Dictionary = {}
 	var value: float = 0.0
 	var xp_total: int = 0
 	for i in range(kinds):
-		var g: String = avail[i]
+		var g: String = String(pool[i])
 		var is_raw: bool = (GameData.GOODS[g]["need"] as Dictionary).is_empty()
-		var qty: int = 1 + randi() % (4 if is_raw else 2)
+		var base_qty: int = 1 + randi() % (3 if is_raw else 2)
+		var qty: int = base_qty * qty_mult
 		items[g] = qty
 		value += float(GameData.GOODS[g]["price"]) * qty
 		xp_total += int(GameData.GOODS[g]["xp"]) * qty
+	var coins_reward: int = roundi(value * float(tinfo["coin_mult"])) + randi() % (15 * (t_idx + 1))
+	var diamonds: int = 0
+	if int(tinfo["diamonds_base"]) > 0:
+		@warning_ignore("integer_division")
+		diamonds = int(tinfo["diamonds_base"]) + mini(3, maxi(0, (level - int(tinfo["req_level"])) / 3))
 	var order: Dictionary = {
-		"id": next_order_id, "items": items,
-		"coins": int(value * 1.35) + randi() % 15, "xp": xp_total + 3, "wait_until": 0.0,
+		"id": next_order_id, "tier": t_idx, "items": items,
+		"coins": coins_reward, "xp": xp_total + int(tinfo["xp_bonus"]),
+		"diamonds": diamonds, "wait_until": 0.0,
 	}
 	next_order_id += 1
 	return order
@@ -397,19 +489,36 @@ func generate_order() -> Dictionary:
 
 func ensure_orders() -> bool:
 	var changed: bool = false
-	while orders.size() < GameData.ORDER_SLOTS:
-		orders.append(_empty_order_slot(0.0))
+	var total_slots: int = GameData.ORDER_TIERS.size() * GameData.ORDER_SLOTS
+	while orders.size() < total_slots:
+		orders.append(_empty_order_slot(0.0, order_tier_of_slot(orders.size())))
+		changed = true
+	if orders.size() > total_slots:
+		orders.resize(total_slots)
 		changed = true
 	var t: float = now()
 	for i in range(orders.size()):
+		var tier: int = order_tier_of_slot(i)
 		var o: Dictionary = orders[i]
+		if int(o.get("tier", -1)) != tier:
+			o["tier"] = tier
+			if int(o.get("id", -1)) != -1 and not is_order_tier_unlocked(tier):
+				orders[i] = _empty_order_slot(0.0, tier)
+				o = orders[i]
+			changed = true
+		if not is_order_tier_unlocked(tier):
+			continue
 		if int(o["id"]) == -1 and t >= float(o["wait_until"]):
-			orders[i] = generate_order()
+			orders[i] = generate_order(tier)
 			changed = true
 	return changed
 
 
 func can_fulfill_order(index: int) -> bool:
+	if index < 0 or index >= orders.size():
+		return false
+	if not is_order_tier_unlocked(order_tier_of_slot(index)):
+		return false
 	var o: Dictionary = orders[index]
 	return int(o["id"]) != -1 and has_goods(o["items"])
 
@@ -418,20 +527,28 @@ func complete_order(index: int) -> bool:
 	if index < 0 or index >= orders.size() or not can_fulfill_order(index):
 		return false
 	var o: Dictionary = orders[index]
+	var tier: int = order_tier_of_slot(index)
+	var tinfo: Dictionary = GameData.ORDER_TIERS[tier]
+	var diamonds: int = int(o.get("diamonds", 0))
 	consume_goods(o["items"])
 	add_coins(int(o["coins"]))
 	add_xp(int(o["xp"]))
+	if diamonds > 0:
+		add_simcash(diamonds)
 	add_pass_points(int(GameData.PASS_POINTS["order"]))
-	orders[index] = _empty_order_slot(GameData.ORDER_COOLDOWN)
-	notify("Pedido entregado: +%d monedas" % int(o["coins"]))
-	roll_special(GameData.DROP_ORDER)
+	orders[index] = _empty_order_slot(GameData.ORDER_COOLDOWN, tier)
+	if diamonds > 0:
+		notify("Pedido entregado: +%d monedas y +%d Diamantes" % [int(o["coins"]), diamonds])
+	else:
+		notify("Pedido entregado: +%d monedas" % int(o["coins"]))
+	roll_special(float(tinfo["drop_chance"]), "Pedido entregado")
 	return true
 
 
 ## Convierte todas las ranuras en espera en pedidos nuevos (recompensa de anuncio).
 func instant_new_orders() -> void:
 	for i in range(orders.size()):
-		if int(orders[i]["id"]) == -1:
+		if int(orders[i]["id"]) == -1 and is_order_tier_unlocked(order_tier_of_slot(i)):
 			orders[i]["wait_until"] = 0.0
 	ensure_orders()
 	state_changed.emit()
@@ -440,7 +557,7 @@ func instant_new_orders() -> void:
 func discard_order(index: int) -> void:
 	if index < 0 or index >= orders.size():
 		return
-	orders[index] = _empty_order_slot(GameData.ORDER_COOLDOWN)
+	orders[index] = _empty_order_slot(GameData.ORDER_COOLDOWN, order_tier_of_slot(index))
 	state_changed.emit()
 
 

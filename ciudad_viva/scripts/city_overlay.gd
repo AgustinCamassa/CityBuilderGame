@@ -36,7 +36,6 @@ func _draw() -> void:
 	if map.lens != "":
 		_draw_lens(map.lens, view)
 	_draw_zone_labels(view, t)
-	_draw_entry_label(view, t)
 	_draw_hints(t)
 	var order: Array = GameState.buildings.values()
 	order.sort_custom(_depth_less)
@@ -118,7 +117,7 @@ func _draw_zone_labels(view: Rect2, _t: float) -> void:
 	for zx in range(GameData.ZONES):
 		for zy in range(GameData.ZONES):
 			var z: Vector2i = Vector2i(zx, zy)
-			if GameState.zones.has(z):
+			if not GameData.is_valid_zone(z) or GameState.zones.has(z):
 				continue
 			var ctr: Vector2 = GameData.iso((zx + 0.5) * GameData.ZONE_SIZE, (zy + 0.5) * GameData.ZONE_SIZE)
 			if not view.has_point(ctr):
@@ -127,20 +126,15 @@ func _draw_zone_labels(view: Rect2, _t: float) -> void:
 			var need: int = GameData.zone_level_req(z)
 			var need_pop: int = GameData.zone_pop_req(z)
 			var ready: bool = adj and GameState.level >= need and int(GameState.stats.get("pop", 0)) >= need_pop
-			var col: Color = Color(0.10, 0.14, 0.12, 0.82)
-			draw_rect(Rect2(ctr + Vector2(-175.0, -46.0), Vector2(350.0, 92.0)), col, true)
-			draw_rect(Rect2(ctr + Vector2(-175.0, -46.0), Vector2(350.0, 92.0)), Color(1, 1, 1, 0.5), false, 3.0)
-			DrawKit.text(self, ctr + Vector2(0.0, -20.0), "Zona bloqueada" if not ready else "¡Toca para ampliar!", 26, Color("ffe066") if ready else Color(1, 1, 1, 0.9))
-			DrawKit.text(self, ctr + Vector2(0.0, 18.0), "Nv.%d · %d hab. · %s" % [need, need_pop, UiKit.fmt_num(GameData.zone_cost(z))], 22, Color("9be3a6") if ready else Color(1, 1, 1, 0.65))
-
-
-func _draw_entry_label(view: Rect2, _t: float) -> void:
-	var p: Vector2 = GameData.iso(GameData.ENTRY.x + 0.5, GameData.MAP_H + 4.0)
-	if not view.has_point(p):
-		return
-	draw_rect(Rect2(p + Vector2(-190.0, -34.0), Vector2(380.0, 68.0)), Color(0.10, 0.30, 0.16, 0.9), true)
-	draw_rect(Rect2(p + Vector2(-190.0, -34.0), Vector2(380.0, 68.0)), Color(1, 1, 1, 0.9), false, 3.0)
-	DrawKit.text(self, p, "AUTOPISTA  ·  Entrada", 30, Color.WHITE)
+			var b_id: String = GameData.zone_biome(z)
+			var b_name: String = String(GameData.BIOMES.get(b_id, {}).get("name", "Zona"))
+			var b_col: Color = Color(GameData.BIOMES.get(b_id, {}).get("color", Color.WHITE))
+			var col: Color = Color(0.08, 0.11, 0.14, 0.84)
+			draw_rect(Rect2(ctr + Vector2(-185.0, -48.0), Vector2(370.0, 96.0)), col, true)
+			draw_rect(Rect2(ctr + Vector2(-185.0, -48.0), Vector2(370.0, 96.0)), b_col if ready else Color(b_col.r, b_col.g, b_col.b, 0.45), false, 3.0)
+			var top_txt: String = "¡Toca: %s!" % b_name if ready else b_name
+			DrawKit.text(self, ctr + Vector2(0.0, -20.0), top_txt, 24, Color("ffe066") if ready else b_col.lightened(0.25))
+			DrawKit.text(self, ctr + Vector2(0.0, 18.0), "Nv.%d · %d hab. · %s" % [need, need_pop, UiKit.fmt_num(GameData.zone_cost(z))], 21, Color("9be3a6") if ready else Color(1, 1, 1, 0.65))
 
 
 ## Casillas resaltadas por el tutorial (map.hint_cells), con un pulso.

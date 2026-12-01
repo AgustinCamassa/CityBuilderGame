@@ -54,9 +54,27 @@ func next_milestone() -> Dictionary:
 	return GameData.MILESTONES[milestone]
 
 
+func _grant_specials_summary(count: int) -> String:
+	if count <= 0:
+		return ""
+	var spec_keys: Array = GameData.SPECIALS.keys()
+	var counts: Dictionary = {}
+	var order: Array = []
+	for _i in range(count):
+		var sid: String = String(spec_keys[randi() % spec_keys.size()])
+		specials[sid] = special_count(sid) + 1
+		if not counts.has(sid):
+			counts[sid] = 0
+			order.append(sid)
+		counts[sid] = int(counts[sid]) + 1
+	var labels: Array = []
+	for sid in order:
+		labels.append("+%d %s" % [int(counts[sid]), GameData.special_name(String(sid))])
+	return ", ".join(labels)
+
+
 func check_milestones() -> void:
 	var pop: int = int(stats.get("pop", 0))
-	var spec_keys: Array = GameData.SPECIALS.keys()
 	while milestone < GameData.MILESTONES.size():
 		var m: Dictionary = GameData.MILESTONES[milestone]
 		if pop < int(m["pop"]):
@@ -67,12 +85,11 @@ func check_milestones() -> void:
 		var it: int = int(m["items"])
 		coins += c
 		simcash += sc
-		for i in range(it):
-			var sid: String = spec_keys[randi() % spec_keys.size()]
-			specials[sid] = special_count(sid) + 1
+		var mat_summary: String = _grant_specials_summary(it)
 		var mname: String = String(m["name"])
 		milestone_reached.emit(mname)
-		notify("¡Hito alcanzado: %s! +%s monedas, +%d Diamantes y +%d materiales" % [mname, str(c), sc, it])
+		var mat_txt: String = (", mat. expansión (%s)" % mat_summary) if mat_summary != "" else ""
+		notify("¡Hito alcanzado: %s! +%s monedas, +%d Diamantes%s" % [mname, str(c), sc, mat_txt])
 		state_changed.emit()
 
 
@@ -101,7 +118,7 @@ func resolve_incident(uid: int) -> bool:
 	add_pass_points(int(GameData.PASS_POINTS["incident"]))
 	var label: String = "¡Incendio apagado!" if inc == "fuego" else "¡Delito detenido!"
 	notify("%s +40 monedas, +12 XP" % label)
-	roll_special(GameData.DROP_INCIDENT)
+	roll_special(GameData.DROP_INCIDENT, "Incidente resuelto")
 	city_changed.emit()
 	return true
 
@@ -311,11 +328,7 @@ func _grant_bundle(b: Dictionary) -> String:
 		simcash += sc
 		parts.append("+%d Diamantes" % sc)
 	if it > 0:
-		var spec_keys: Array = GameData.SPECIALS.keys()
-		for _i in range(it):
-			var sid: String = spec_keys[randi() % spec_keys.size()]
-			specials[sid] = special_count(sid) + 1
-		parts.append("+%d mat. expansión" % it)
+		parts.append("mat. expansión (%s)" % _grant_specials_summary(it))
 	state_changed.emit()
 	return ", ".join(parts)
 

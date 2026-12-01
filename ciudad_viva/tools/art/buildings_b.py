@@ -260,7 +260,7 @@ def _cross_tex():
 
 
 def ayuntamiento():
-    sp = Sprite(2, 2, 128)
+    sp = Sprite(2, 2, 136)
     sp.lot(paving((222, 214, 196), 1, 12), border=((176, 168, 148), 1.4))
     sp.path(0.78, 1.46, 1.22, 2.0, paving((236, 226, 204), 2, 5), border=((190, 178, 156), 0.8))
     stone = lambda s: concrete((230, 222, 204), s, 10)
@@ -289,13 +289,26 @@ def ayuntamiento():
         sp.cylinder(cx, 1.50, 4, 2.6, 40, (246, 240, 226), top_color=(232, 226, 210), shadow=False)
     sp.box(0.54, 1.30, 1.46, 1.58, 44, 49, top=solid((240, 234, 218)), left=solid((246, 240, 226)), right=solid((208, 202, 186)), ao=False)
     # torre del reloj
+    def _tower_trim(im, w, h):
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(im)
+        t = max(2, int(1.6 * K))
+        col = (242, 236, 222, 255)
+        d.rectangle([0, 0, t, h], fill=col)
+        d.rectangle([w - t, 0, w, h], fill=col)
+
     tb = (0.78, 0.50, 1.22, 0.94)
-    sp.box(*tb, 66, 92, top=False, left=stone(5), right=stone_dark(6), ao=False, shadow=False)
-    sp.box(tb[0] + 0.12, tb[1] + 0.12, tb[2] - 0.12, tb[3] - 0.12, 92, 98, top=solid((240, 234, 218)), left=solid((244, 238, 224)), right=solid((206, 200, 184)), ao=False, shadow=False)
-    sp.pyramid(tb[0] + 0.08, tb[1] + 0.08, tb[2] - 0.08, tb[3] - 0.08, 98, 22, shingle((86, 118, 108), 6, 4, 8), ov=0.02)
-    _clock(sp, 1.00, 0.94, 79)
-    sp.cylinder(1.0, 0.72, 120, 0.7, 14, (210, 206, 196), shadow=False)
-    sp.box(0.995, 0.70, 1.005, 0.84, 128, 132, top=(220, 60, 60), left=(226, 70, 66), right=(180, 44, 44), ao=False, shadow=False)
+    sp.box(*tb, 64, 90, top=solid((226, 218, 200)),
+           left=facade(stone(5), [("fn", _tower_trim)]),
+           right=facade(stone_dark(6), [("fn", _tower_trim)]),
+           ao=False, shadow=False)
+    sp.box(tb[0] - 0.03, tb[1] - 0.03, tb[2] + 0.03, tb[3] + 0.03, 90, 93,
+           top=solid((242, 236, 222)), left=solid((246, 240, 226)), right=solid((206, 200, 184)),
+           ao=False, shadow=False)
+    sp.pyramid(tb[0] - 0.02, tb[1] - 0.02, tb[2] + 0.02, tb[3] + 0.02, 93, 24, shingle((86, 118, 108), 6, 4, 8), ov=0.03)
+    _clock(sp, 1.00, 0.94, 78)
+    sp.cylinder(1.0, 0.72, 117, 0.7, 14, (210, 206, 196), shadow=False)
+    sp.box(0.995, 0.70, 1.005, 0.84, 125, 129, top=(220, 60, 60), left=(226, 70, 66), right=(180, 44, 44), ao=False, shadow=False)
     bush(sp, 0.30, 1.62, 5, (66, 148, 74), 3)
     bush(sp, 1.70, 1.64, 5, (66, 148, 74), 4)
     tree(sp, 0.14, 1.86, 0.9, 5)

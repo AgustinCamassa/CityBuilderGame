@@ -48,19 +48,11 @@ func refresh() -> void:
 	title_label.text = d["name"]
 	if kind == "house":
 		var lv: int = int(b["level"])
-		var d_idx: int = int(b.get("design", 1))
-		var c_idx: int = int(b.get("color", 1))
-		title_label.text = "%s · Nivel %d  (Diseño %d/%d · Color %d/%d)" % [
-			d["name"], lv, d_idx, int(GameData.HOUSE_DESIGNS[lv - 1]), c_idx, int(GameData.HOUSE_COLORS[lv - 1]),
-		]
+		title_label.text = "%s · Nivel %d" % [d["name"], lv]
 	elif kind == "office":
 		var lvo: int = int(b["level"])
-		var do_idx: int = int(b.get("design", 1))
-		var co_idx: int = int(b.get("color", 1))
 		var fl: int = int(GameData.office_data(lvo)["floors"])
-		title_label.text = "%s · Nivel %d (%d plantas · Diseño %d/%d · Color %d/%d)" % [
-			d["name"], lvo, fl, do_idx, int(GameData.OFFICE_DESIGNS[lvo - 1]), co_idx, int(GameData.OFFICE_COLORS[lvo - 1]),
-		]
+		title_label.text = "%s · Nivel %d (%d plantas)" % [d["name"], lvo, fl]
 	elif kind == "factory" or kind == "shop":
 		title_label.text = "%s · Nivel %d" % [d["name"], int(b.get("level", 1))]
 
@@ -443,14 +435,20 @@ func _upgrade_prod() -> void:
 
 
 func _slot_card(b_uid: int, i: int, ready: Array, queue: Array, parallel: bool) -> Control:
+	if i < ready.size():
+		var g_id: String = String(ready[i])
+		var take_btn: Button = UiKit.button("%s\nTocar: recoger" % GameData.GOODS[g_id]["name"], UiKit.GREEN, Vector2(200.0, 96.0), 24)
+		var ic: Texture2D = Art.good_icon(g_id)
+		if ic != null:
+			take_btn.icon = ic
+			take_btn.expand_icon = true
+		take_btn.pressed.connect(_collect_slot.bind(b_uid, i))
+		return take_btn
 	var card: PanelContainer = UiKit.panel(UiKit.PANEL_LIGHT, 14, 10.0)
 	card.custom_minimum_size = Vector2(180.0, 96.0)
 	var v: VBoxContainer = UiKit.vbox(6)
 	card.add_child(v)
-	if i < ready.size():
-		v.add_child(_lbl(GameData.GOODS[ready[i]]["name"], 24, UiKit.TEXT))
-		v.add_child(_lbl("Listo", 22, UiKit.GREEN))
-	elif i - ready.size() < queue.size():
+	if i - ready.size() < queue.size():
 		var qi: int = i - ready.size()
 		v.add_child(_lbl(GameData.GOODS[queue[qi]]["name"], 24, UiKit.TEXT))
 		if parallel or qi == 0:
@@ -506,6 +504,16 @@ func _collect_ready() -> void:
 		return
 	var btype: String = String(GameState.buildings[uid]["type"])
 	GameState.collect_ready_group(btype)
+
+
+func _collect_slot(b_uid: int, idx: int) -> void:
+	if not GameState.buildings.has(b_uid):
+		return
+	if GameState.has_method("collect_one_ready"):
+		GameState.call("collect_one_ready", b_uid, idx)
+	else:
+		GameState.collect_ready(b_uid, true)
+	refresh()
 
 
 func _buy_slot() -> void:
@@ -581,16 +589,30 @@ func _build_special(d: Dictionary) -> void:
 		], 24, Color("47d1eb")))
 	if d.has("green"):
 		body.add_child(_lbl("Además limpia la contaminación del aire cercano.", 24, UiKit.TEXT))
+	if d.has("pollution"):
+		body.add_child(_lbl("Contamina en un radio de %.1f casillas: aléjalo de las viviendas." % float(d["pollution"]["r"]), 24, Color("f2a33a")))
 
 
 func _build_transit(_b: Dictionary, d: Dictionary) -> void:
 	var ttype: String = String(d.get("transit_type", "bus"))
 	var pct: int = roundi(float(d["transit"]) * 100.0)
 	var hub_ok: bool = GameState.has_transit_hub(ttype, true)
-	var req_name: String = "Central de autobuses" if ttype == "bus" else "Estación central de metro"
-	body.add_child(_lbl("Cobertura en radio de %d casillas: reduce un %d%% el tráfico de las casas dentro del área (no acumulable; el metro prevalece sobre el bus)." % [
+	var req_name: String = "Central de autobuses"
+	if ttype == "metro":
+		req_name = "Estación central de metro"
+	elif ttype == "tren":
+		req_name = "Estación central de tren"
+	body.add_child(_lbl("Cobertura en radio de %d casillas: reduce un %d%% el tráfico de las casas dentro del área (no acumulable; metro -50%% > tren -45%% > bus -20%%)." % [
 		int(d.get("radius", 6)), pct,
-	], 26, UiKit.BLUE))
+	], 26, UiKit.BLUE, true))
+	if d.has("tourism"):
+		var tpts: int = int(d["tourism"])
+		var city_t: int = int(GameState.stats.get("tourism", 0))
+		body.add_child(_lbl("Turismo: este edificio aporta +%d pts (Total ciudad: %d pts · Nivel turístico %d)." % [
+			tpts, city_t, int(GameState.stats.get("tourism_level", 0)),
+		], 24, Color("47d1eb")))
+	if ttype == "tren":
+		body.add_child(_lbl("Conectada a una vía férrea del Desierto, permite la llegada de ciudadanos hacia las carreteras cercanas.", 23, UiKit.TEXT, true))
 	if not bool(GameState.stats.get("tech_ok", true)) and d.has("tech_req"):
 		var ts: int = int(GameState.stats.get("tech_supply", 0))
 		var td: int = int(GameState.stats.get("tech_demand", 0))
@@ -604,8 +626,25 @@ func _build_transit(_b: Dictionary, d: Dictionary) -> void:
 
 func _build_transit_hub(d: Dictionary) -> void:
 	var ttype: String = String(d.get("transit_type", "bus"))
-	var stop_txt: String = "paradas de autobús (-20% tráfico)" if ttype == "bus" else "paradas de metro (-50% tráfico)"
-	body.add_child(_lbl("Central de transporte: no reduce tráfico por sí misma, pero habilita construir %s en todo el mapa." % stop_txt, 26, UiKit.BLUE))
+	var stop_txt: String = "paradas de autobús (-20% tráfico)"
+	if ttype == "metro":
+		stop_txt = "paradas de metro (-50% tráfico)"
+	elif ttype == "tren":
+		stop_txt = "estaciones de tren (-45% tráfico y turismo)"
+	body.add_child(_lbl("Central de transporte: no reduce tráfico por sí misma, pero habilita construir %s en todo el mapa." % stop_txt, 26, UiKit.BLUE, true))
+	if d.has("boost") and d.has("capacity"):
+		var pct: int = roundi(float(d.get("boost", 0.0)) * 100.0)
+		body.add_child(_lbl("Atractivo global (%dx%d): aporta +%d%% felicidad/impuestos y cubre hasta %d hab." % [
+			int(d["size"].x), int(d["size"].y), pct, int(d["capacity"]),
+		], 25, UiKit.GREEN))
+	if d.has("tourism"):
+		var tpts: int = int(d["tourism"])
+		var city_t: int = int(GameState.stats.get("tourism", 0))
+		body.add_child(_lbl("Turismo: este edificio aporta +%d pts (Total ciudad: %d pts · Nivel turístico %d)." % [
+			tpts, city_t, int(GameState.stats.get("tourism_level", 0)),
+		], 24, Color("47d1eb")))
+	if ttype == "tren":
+		body.add_child(_lbl("Conectada a una vía férrea del Desierto, conecta la vía férrea con las carreteras adyacentes.", 23, UiKit.TEXT, true))
 	if not bool(GameState.stats.get("tech_ok", true)) and d.has("tech_req"):
 		var ts: int = int(GameState.stats.get("tech_supply", 0))
 		var td: int = int(GameState.stats.get("tech_demand", 0))
@@ -672,7 +711,7 @@ func _open_policies() -> void:
 # --- Acciones comunes --------------------------------------------------------------------------------
 func _actions(d: Dictionary) -> Control:
 	var row: HBoxContainer = UiKit.hbox(14)
-	if GameState.can_demolish(uid):
+	if GameState.buildings.has(uid):
 		var move: Button = UiKit.button("Mover", UiKit.BLUE, Vector2(220.0, 70.0), 28)
 		move.pressed.connect(_move)
 		row.add_child(move)
